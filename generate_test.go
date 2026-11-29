@@ -6949,3 +6949,97 @@ func TestOwnedGeneratedGoMarkers(t *testing.T) {
 		}
 	}
 }
+
+//go:embed templates/testdata/runtime/lifecycle_contracts.txtar
+var lifecycleContractsFixture []byte
+
+func TestLifecycleContracts(t *testing.T) {
+	input, expected := splitInputExpected(txtar.Parse(lifecycleContractsFixture))
+	var invocations []struct {
+		Name, Stdin, Stdout, StderrContains string
+		Args, Equivalent                    []string
+		Status                              int
+		File, Seed, Contents                string
+		Missing, PlusMinus                  bool
+	}
+	if err := json.Unmarshal(expected["invocations.json"].Data, &invocations); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []struct {
+		name, backend string
+		separate      bool
+	}{
+		{"gnu", "gnu", false},
+		{"go-flag", "go-flag", false},
+		{"plus-minus", "plus-minus", false},
+		{"separated", "plus-minus", true},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			source := t.TempDir()
+			writer := NewCollectingFileWriter()
+			opts := GenerateOptions{SeparateDispatch: mode.separate, CLIParser: mode.backend}
+			if err := GenerateWithFS(input, writer, ".", "", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "", opts); err != nil {
+				t.Fatal(err)
+			}
+			for name, file := range input {
+				writeRuntimeFixture(t, filepath.Join(source, name), string(file.Data))
+			}
+			for name, data := range writer.Files {
+				writeRuntimeFixture(t, filepath.Join(source, name), string(data))
+			}
+			binary := buildGeneratedGo122Binary(t, source, filepath.Join(source, "lifecycle"), "./cmd/lifecycle")
+			for _, inv := range invocations {
+				if inv.PlusMinus && mode.backend != "plus-minus" {
+					continue
+				}
+				t.Run(inv.Name, func(t *testing.T) {
+					run := func(args []string) (string, string, int) {
+						dir := t.TempDir()
+						writeRuntimeFixture(t, filepath.Join(dir, "input.txt"), "file payload\n")
+						if inv.Seed != "" {
+							writeRuntimeFixture(t, filepath.Join(dir, inv.File), inv.Seed)
+						}
+						cmd := exec.Command(binary, args...)
+						cmd.Dir = dir
+						cmd.Env = append(os.Environ(), "COLUMNS=80")
+						cmd.Stdin = strings.NewReader(inv.Stdin)
+						var stdout, stderr bytes.Buffer
+						cmd.Stdout, cmd.Stderr = &stdout, &stderr
+						status := 0
+						if err := cmd.Run(); err != nil {
+							exit, ok := err.(*exec.ExitError)
+							if !ok {
+								t.Fatal(err)
+							}
+							status = exit.ExitCode()
+						}
+						if inv.File != "" {
+							data, err := os.ReadFile(filepath.Join(dir, inv.File))
+							if inv.Missing {
+								if !os.IsNotExist(err) {
+									t.Errorf("%v: %s exists or could not be checked: %v", args, inv.File, err)
+								}
+							} else if err != nil || string(data) != inv.Contents {
+								t.Errorf("%v: %s = %q (%v), want %q", args, inv.File, data, err, inv.Contents)
+							}
+						}
+						return stdout.String(), stderr.String(), status
+					}
+					stdout, stderr, status := run(inv.Args)
+					if status != inv.Status || stdout != inv.Stdout {
+						t.Errorf("%v: status=%d stdout=%q, want status=%d stdout=%q", inv.Args, status, stdout, inv.Status, inv.Stdout)
+					}
+					if inv.StderrContains == "" && stderr != "" || inv.StderrContains != "" && !strings.Contains(stderr, inv.StderrContains) {
+						t.Errorf("%v: unexpected stderr %q", inv.Args, stderr)
+					}
+					if inv.Equivalent != nil {
+						otherOut, otherErr, otherStatus := run(inv.Equivalent)
+						if otherOut != stdout || otherErr != stderr || otherStatus != status {
+							t.Errorf("%v and %v differ: (%q, %q, %d) versus (%q, %q, %d)", inv.Args, inv.Equivalent, stdout, stderr, status, otherOut, otherErr, otherStatus)
+						}
+					}
+				})
+			}
+		})
+	}
+}
