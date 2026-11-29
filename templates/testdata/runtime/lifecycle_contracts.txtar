@@ -1,0 +1,130 @@
+Selectable file defaults and concrete provider method sets.
+
+-- input/go.mod --
+module example.com/lifecycle
+
+go 1.22
+-- input/app.go --
+package app
+
+import (
+	"fmt"
+	"io"
+)
+
+func Check(s string) (string, error) {
+	fmt.Println("custom parser")
+	return s, nil
+}
+
+func Resource() (string, error) {
+	fmt.Println("provider")
+	return "provided", nil
+}
+
+// Root is a subcommand `lifecycle` -- Root I/O.
+// Flags:
+//
+//	in: --input (default: "input.txt") Select input.
+//	out: --output (default: "-") Select output.
+func Root(in io.Reader, out io.WriteCloser) error {
+	_, err := io.Copy(out, in)
+	return err
+}
+
+// Copy is a subcommand `lifecycle nested copy` -- Nested I/O.
+// Flags:
+//
+//	input: --input (default: "-") Select input.
+//	output: --output (default: "output.txt") Select output.
+//	note: --note (parser: Check) Note.
+//	dep: (generator: Resource) Dependency.
+//	word: @1 Word.
+func Copy(word string, input io.ReadCloser, output io.Writer, note, dep string) error {
+	_, err := io.Copy(output, input)
+	return err
+}
+
+// Omit is a subcommand `lifecycle omit` -- Omitted I/O.
+// Flags:
+//
+//	source: --source Select source.
+//	destination: --destination Select destination.
+func Omit(source io.Reader, destination io.Writer) {
+	fmt.Printf("omitted=%t,%t\n", source == nil, destination == nil)
+}
+
+type First struct{ name string }
+
+func (f *First) Close() error {
+	fmt.Println("close:" + f.name)
+	return nil
+}
+
+type Middle struct{ name string }
+
+// Middle is returned by value, so its pointer receiver does not make it a closer.
+func (m *Middle) Close() error {
+	fmt.Println("unexpected close:" + m.name)
+	return nil
+}
+
+type Last struct{ name string }
+
+func (l Last) Close() error {
+	fmt.Println("close:" + l.name)
+	return nil
+}
+
+func OpenFirst() (*First, error) {
+	fmt.Println("open:first")
+	return &First{"first"}, nil
+}
+
+func PrepareMiddle(head *First) (Middle, error) {
+	fmt.Println("prepare:middle:" + head.name)
+	return Middle{"middle"}, nil
+}
+
+func OpenLast(bridge Middle, failProvider bool) (Last, error) {
+	fmt.Println("open:last:" + bridge.name)
+	if failProvider {
+		return Last{}, fmt.Errorf("provider rejected")
+	}
+	return Last{"last"}, nil
+}
+
+// Chain is a subcommand `lifecycle chain` -- Exercise concrete provider method sets.
+// Flags:
+//
+//	head: (generator: OpenFirst) Pointer closer.
+//	bridge: (generator: PrepareMiddle(head)) Value with a pointer method.
+//	tail: (generator: OpenLast(bridge, failProvider)) Value closer.
+//	failProvider: --fail-provider Fail acquisition.
+//	failAction: --fail-action Fail the action.
+func Chain(head *First, bridge Middle, tail Last, failProvider, failAction bool) error {
+	fmt.Printf("action:%s:%s:%s\n", head.name, bridge.name, tail.name)
+	if failAction {
+		return fmt.Errorf("action rejected")
+	}
+	return nil
+}
+
+-- expected/invocations.json --
+[
+  {"name":"default filename and dash", "stdout":"file payload\n"},
+  {"name":"dash replacing filename and file replacing dash", "args":["--input=-","--output=override.txt"], "stdin":"dash payload\n", "file":"override.txt", "contents":"dash payload\n"},
+  {"name":"omitted I/O", "args":["omit"], "stdout":"omitted=true,true\n"},
+  {"name":"nested default output filename", "args":["nested","copy","word"], "stdin":"default output payload\n", "stdout":"provider\n", "file":"output.txt", "contents":"default output payload\n"},
+  {"name":"nested file replacing dash and dash replacing filename", "args":["nested","copy","--input=input.txt","--output=-","word"], "stdout":"provider\nfile payload\n", "file":"output.txt", "missing":true},
+  {"name":"no output truncation on invalid argv", "args":["nested","copy","--output=output.txt","--bad","word"], "status":1, "stderrContains":"bad", "file":"output.txt", "seed":"sentinel\n", "contents":"sentinel\n"},
+  {"name":"input open failure precedes output open", "args":["nested","copy","--input=missing.txt","--output=output.txt","word"], "status":1, "stderrContains":"open missing.txt", "file":"output.txt", "missing":true},
+  {"name":"help overrides staged inputs without opening files", "args":["nested","copy","--output=output.txt","--note=text","word","--help"], "stderrContains":"Usage: lifecycle [flags...] nested copy", "file":"output.txt", "seed":"sentinel\n", "contents":"sentinel\n"},
+  {"name":"reverse cleanup across a non-closable value", "args":["chain"], "stdout":"open:first\nprepare:middle:first\nopen:last:middle\naction:first:middle:last\nclose:last\nclose:first\n"},
+  {"name":"cleanup on later provider failure", "args":["chain","--fail-provider"], "status":1, "stdout":"open:first\nprepare:middle:first\nopen:last:middle\nclose:first\n", "stderrContains":"provider rejected"},
+  {"name":"cleanup on action failure", "args":["chain","--fail-action"], "status":1, "stdout":"open:first\nprepare:middle:first\nopen:last:middle\naction:first:middle:last\nclose:last\nclose:first\n", "stderrContains":"action rejected"},
+  {"name":"root plus-minus help equivalence", "args":["--output=output.txt","++help"], "equivalent":["--output=output.txt","--help"], "stderrContains":"Usage: lifecycle", "plusMinus":true, "file":"output.txt", "missing":true},
+  {"name":"late nested plus-minus help equivalence", "args":["nested","copy","--output=output.txt","--note=++usage","word","++help"], "equivalent":["nested","copy","--output=output.txt","--note=++usage","word","--help"], "stderrContains":"Usage: lifecycle [flags...] nested copy", "plusMinus":true, "file":"output.txt", "seed":"sentinel\n", "contents":"sentinel\n"},
+  {"name":"late nested plus-minus usage equivalence", "args":["nested","copy","--output=output.txt","--note=++version","word","++usage"], "equivalent":["nested","copy","--output=output.txt","--note=++version","word","--usage"], "stderrContains":"Usage: lifecycle [flags...] nested copy", "plusMinus":true, "file":"output.txt", "missing":true},
+  {"name":"late nested plus-minus version equivalence", "args":["nested","copy","--output=output.txt","--note=++help","word","++version"], "equivalent":["nested","copy","--output=output.txt","--note=++help","word","--version"], "stdout":"Version: dev\nCommit: none\nDate: unknown\n", "plusMinus":true, "file":"output.txt", "seed":"sentinel\n", "contents":"sentinel\n"}
+]

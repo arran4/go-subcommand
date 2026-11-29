@@ -145,38 +145,44 @@ printf 'from stdin\n' | go run ./cmd/io_types copy-file - -
 
 Inspect reports 14 bytes for the sample input. Only `-` selects a borrowed stream, and generated code leaves borrowed streams open. Constructor-owned framework stream injection: **since version:** v0.0.33. 
 
-### Selectable files with standard-stream defaults
+### Selectable files with filename and stream defaults
 
-Save this complete action in a separate Go module:
+**Since version:** supported by v0.0.35.
+
+Save this action as `copy.go` in a fresh Go module.
 
 ```go
 package app
 
 import "io"
 
-// Copy is a subcommand `app copy`.
+// Copy is a subcommand `app copy` -- Copy a file or stream.
 //
 // Flags:
 //
-//	input: --input (default: "-") Input file or invocation input.
+//	input: --input (default: "input.txt") Input file or invocation input.
 //	output: --output (default: "-") Output file or invocation output.
-func Copy(input io.Reader, output io.Writer) error {
+func Copy(input io.ReadCloser, output io.WriteCloser) error {
 	_, err := io.Copy(output, input)
 	return err
 }
 ```
 
-Generate with the pinned command above. Both arguments remain normal CLI file selections, and the declared defaults are used if the flags are absent.
-
 ```sh
-printf 'Hello\n' > input.txt
-go run ./cmd/app copy --input input.txt
-printf 'Hello\n' | go run ./cmd/app copy --output output.txt
-go run ./cmd/app copy --input input.txt --output output.txt
-go run ./cmd/app copy --input - --output -
+go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.35 generate --emit-go-generate=false
+printf 'Hello from the file\n' > input.txt
+go run ./cmd/app copy
+printf 'Hello from stdin\n' | go run ./cmd/app copy --input=- --output=output.txt
+cat output.txt
 ```
 
-A default may instead be a filename. Parameter names do not force a particular source or destination. With `io.ReadCloser` and `io.WriteCloser`, a borrowed invocation stream remains caller-owned; requesting a closer does not transfer ownership. Files opened by generated code are released during cleanup. Framework diagnostic output is separate from application data output.
+The first copy prints `Hello from the file` to stdout. The second writes
+`Hello from stdin` to `output.txt` and leaves stdout empty.
+
+An omitted I/O flag with no default supplies a nil interface. Generated
+cleanup closes files opened for an invocation. With a closer parameter,
+selecting `-` supplies an adapter whose `Close` leaves the caller-owned stream
+open. Framework diagnostics use the invocation's stderr.
 
 ## Explicit inheritance
 
