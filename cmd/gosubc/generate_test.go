@@ -30,6 +30,9 @@ func TestGenerate_Execute(t *testing.T) {
 	args = append(args, "test")
 	args = append(args, "--cli-parser")
 	args = append(args, "test")
+	args = append(args, "--separate-dispatch")
+	args = append(args, "--dispatcher-package")
+	args = append(args, "test")
 	args = append(args, "--path")
 	args = append(args, "test")
 	args = append(args, "--recursive")
@@ -71,6 +74,12 @@ func TestGenerate_Execute(t *testing.T) {
 	}
 	if cmd.cliParser != "test" {
 		t.Errorf("Expected cliParser to be 'test', got '%v'", cmd.cliParser)
+	}
+	if cmd.separateDispatch != true {
+		t.Errorf("Expected separateDispatch to be true, got '%v'", cmd.separateDispatch)
+	}
+	if cmd.dispatcherPackage != "test" {
+		t.Errorf("Expected dispatcherPackage to be 'test', got '%v'", cmd.dispatcherPackage)
 	}
 	if cmd.recursive != true {
 		t.Errorf("Expected recursive to be true, got '%v'", cmd.recursive)

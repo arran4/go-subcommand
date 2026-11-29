@@ -491,7 +491,7 @@ actions, and a reused tree receives a fresh presence map for each invocation.
 func Root(buildInfo buildinfo.BuildInfo) {}
 ```
 
-The existing `NewRoot(name, version, commit, date)` remains available for compatibility and supplies zero values for declared context. Applications that need the context must call the typed `NewRootWithContext` constructor (or use dispatcher-only generation).
+The existing `NewRoot(name, version, commit, date)` remains available for compatibility and supplies zero values for declared context. Applications that need the context must call the typed `NewRootWithContext` constructor (or use the opt-in separated generation mode).
 
 ### Supported Types
 
@@ -506,6 +506,13 @@ The following Go types are supported for function parameters:
 *   Pointers such as `*int`: preserve the difference between omitted and explicitly provided zero values.
 *   Slices such as `[]string`: support repeatable flags.
 *   `error`: (Return value only) Your function can return an `error`, which will be propagated to the CLI exit code.
+
+**Since version:** unreleased. Annotated CLI actions must return no
+result or a single `error`, including a named error result. Non-error and multiple
+results are rejected in ordinary and separated generation. Providers and other
+supporting functions retain their existing result contracts. See the
+[action result guide](https://arran4.github.io/go-subcommand/docs/usage/defining-commands/#action-results)
+and [release notes](CHANGELOG.md).
 
 For I/O parameters, the literal values `stdin` and `stdout` are ordinary file paths; only `-` selects a standard stream. Files opened by generated code are closed on every exit path, while borrowed standard streams are never closed. Bare `*os.File` parameters are rejected for implicit CLI binding because their intended access mode is ambiguous; use the appropriate reader/writer interface or configure an explicit provider.
 
@@ -1030,6 +1037,74 @@ once as literal content; it cannot recursively include other files.
 `commentv1` without file I/O. Generated applications neither read the config nor
 depend on go-subcommand at runtime. Parsing, validation and rendering finish
 before `--clean` removes owned old output, so invalid metadata preserves it.
+
+### Reusable structural dispatcher
+
+**Since version:** unreleased. The published v0.0.34 generator does not include this mode.
+
+Ordinary generation keeps `package main`, its existing layout and direct calls
+into annotated functions. Enable separated generation to keep that executable
+and add one importable command package:
+
+```sh
+gosubc generate --separate-dispatch
+# Choose another package name when needed:
+gosubc generate --separate-dispatch --dispatcher-package commands
+```
+
+The default reusable package is `your.module/cmd/yourapp/dispatch`. Generated
+main supplies a complete forwarding adapter; `go build ./cmd/yourapp` and
+`go install ./cmd/yourapp` retain their existing paths and linker variables.
+An embedded caller supplies `RootOptions.Dispatcher`, an ordinary object that
+implements only its selected actions, and creates a fresh root per invocation.
+`application session list` maps to `SessionList`, aliases use the canonical
+method, and the root action maps to `Root`. Missing methods return the generated
+`*dispatch.ErrDispatcherMethodNotImplemented` before providers, guards or file
+acquisition. Help and version work with a nil receiver. External execution is
+the caller's decision; user-defined parsers must be side-effect free for safe
+replay after a declined invocation.
+
+Project configuration uses the same settings:
+
+```text
+format-version: 1
+separate-dispatch: true
+dispatcher-package: dispatch
+```
+
+`--separate-dispatch=false` keeps ordinary generation even when a package name
+is configured. When switching layouts or package names, use the existing broad
+cleanup of generated output directories:
+
+```sh
+gosubc generate --clean --force --separate-dispatch
+# To return to ordinary generation:
+gosubc generate --clean --force --separate-dispatch=false
+```
+
+Keep handwritten extensions outside generated directories where practical.
+Cleanup retains handwritten files; `--force` allows extra files in output
+directories. Other generated files in those directories can be removed by cleanup.
+
+Both modes generate root and subcommand tests. Separated tests use test-only
+structural receivers to check routing, invocation and parsed values, plus help,
+unknown flags and missing methods. Execution cases requiring arbitrary custom
+values or business dependencies explicitly skip and need application fixtures.
+Annotated actions must return no result or a single `error`, including named
+error results such as `(err error)`. Generation rejects non-error and multiple
+results in both modes. Write output in the action body; return a typed
+`cmd.ErrExitCode` through `error` when an explicit exit status is needed.
+Providers, `Requires` functions, initializers, custom parsers and ordinary
+application functions retain their existing result contracts. See the
+[action result guide](https://arran4.github.io/go-subcommand/docs/usage/defining-commands/#action-results)
+and [unreleased release notes](CHANGELOG.md).
+
+See the [complete integration guide](https://arran4.github.io/go-subcommand/docs/advanced/structural-dispatch/)
+and the [standalone example](examples/structural/) for annotated actions, partial
+receivers, exact error handling, package dependencies, generation commands and
+expected output. Named types, custom parsers and providers must live in
+importable packages that keep the application's imports acyclic. Generated
+applications have no runtime dependency on go-subcommand.
 
 ### `gosubc template`
 

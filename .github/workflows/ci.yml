@@ -381,6 +381,8 @@ jobs:
           (cd examples/complex && go test ./...)
           (cd examples/defaultexpr && go test ./...)
           (cd examples/returns && go test ./...)
+          (cd examples/structural && go generate . && go test ./...)
+          (cd examples/structural && GOTOOLCHAIN=go1.22.12 go test ./...)
 
       - name: Verify (Vet)
         run: |
@@ -392,6 +394,7 @@ jobs:
           (cd examples/complex && go vet ./...)
           (cd examples/defaultexpr && go vet ./...)
           (cd examples/returns && go vet ./...)
+          (cd examples/structural && go vet ./...)
 
 
 

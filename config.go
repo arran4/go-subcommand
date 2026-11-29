@@ -21,6 +21,8 @@ import (
 // deliberately distinguish an omitted value from an explicit false, empty string,
 // or empty list.
 type GenerateConfig struct {
+	SeparateDispatch  *bool   `json:"separateDispatch,omitempty"`
+	DispatcherPackage *string `json:"dispatcherPackage,omitempty"`
 	// CommandDeclarations are native metadata/documentation blocks, not executable actions.
 	CommandDeclarations []parsers.CommandDeclaration `json:"-"`
 	Version             int                          `json:"version"`
@@ -213,6 +215,14 @@ func loadGenerateSettingsMarkdown(filename string, content []byte) (GenerateConf
 			config.ManDir = ptr(val)
 		case "parsername":
 			config.ParserName = ptr(val)
+		case "separatedispatch":
+			v, err := strconv.ParseBool(val)
+			if err != nil {
+				return GenerateConfig{}, configLineError(filename, lineNum, "invalid separateDispatch: %v", err)
+			}
+			config.SeparateDispatch = ptr(v)
+		case "dispatcherpackage":
+			config.DispatcherPackage = ptr(val)
 		case "cliparser":
 			config.CLIParser = ptr(val)
 		case "paths":
@@ -358,6 +368,8 @@ func appendListField(config *GenerateConfig, key, item string) {
 }
 
 type generateCLIValues struct {
+	separateDispatch                   bool
+	dispatcherPackage                  string
 	dir, manDir, parserName, cliParser string
 	paths                              []string
 	recursive, force, clean            bool
@@ -368,6 +380,12 @@ type generateCLIValues struct {
 }
 
 func (v *generateCLIValues) applyConfig(config GenerateConfig, explicit map[string]bool) {
+	if config.SeparateDispatch != nil && !isExplicit(explicit, "separate-dispatch", "separateDispatch") {
+		v.separateDispatch = *config.SeparateDispatch
+	}
+	if config.DispatcherPackage != nil && !isExplicit(explicit, "dispatcher-package", "dispatcherPackage") {
+		v.dispatcherPackage = *config.DispatcherPackage
+	}
 	if config.Dir != nil && !isExplicit(explicit, "dir") {
 		v.dir = *config.Dir
 	}

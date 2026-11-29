@@ -148,7 +148,7 @@
 		c.{{.Name}} = varArgs
 			{{- else if or .IsWriter .IsReader }}
 			for _, arg := range varArgs {
-				{{- template "acquire_io" (list . "arg") }}
+				{{- template "acquire_positional_io" (list . "arg") }}
 			}
 		{{- else }}
 		for _, arg := range varArgs {
@@ -169,7 +169,7 @@
 			{{- if and .IsString (not .HasCustomParser) }}
 			c.{{.Name}} = argVal
 			{{- else if or .IsWriter .IsReader }}
-			{{- template "acquire_io" (list . "argVal") }}
+			{{- template "acquire_positional_io" (list . "argVal") }}
 			{{- else }}
 			v, err := {{.ParserCall "argVal"}}
 			if err != nil {
@@ -196,7 +196,7 @@
 				{{- else if and .IsString (not .HasCustomParser) }}
 			c.{{.Name}} = {{$default}}
 				{{- else if or .IsWriter .IsReader }}
-			{{- template "acquire_io" (list . $default) }}
+			{{- template "acquire_positional_io" (list . $default) }}
 				{{- else }}
 			v, err := {{.ParserCall $default}}
 			if err != nil {

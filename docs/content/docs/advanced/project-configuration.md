@@ -24,6 +24,11 @@ the top, without a `# Configuration` heading. Generator settings are `dir`,
 `man-dir`, `parser-name`, `cli-parser`, `paths`, `recursive`,
 `force`, `clean`, `replace-templates`, `project-provenance` (alias `project`),
 `timestamp`, `emit-go-generate`, `prov-version`, `prov-commit`, and `prov-date`.
+**Since version: unreleased**, `separate-dispatch` enables a reusable command
+package alongside the executable; `dispatcher-package` selects its name
+(default `dispatch`). The Boolean controls the mode independently of the name.
+See [Structural dispatch](../structural-dispatch/) for a complete integration.
+
 Keys ignore case, hyphens and underscores. `version` is an alias for
 `format-version`, and one version declaration is required.
 

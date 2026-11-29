@@ -9,6 +9,7 @@ import (
 	"os"
 
 	"{{.PackagePath}}/cmd"
+ {{if .Separated}}dispatch "{{.PackagePath}}/cmd/{{.MainCmdName}}/{{.GeneratedPackageName}}"{{end}}
 )
 
 var (
@@ -26,8 +27,9 @@ func generatedRunWithStreams(args []string, stdout, stderr io.Writer) int {
 }
 
 func generatedRunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	root, err := NewRootWithOptions("{{.MainCmdName}}", version, commit, date, RootOptions{
-		{{.RootOptionsIOFieldName}}: CommandIO{
+	root, err := {{if .Separated}}dispatch.{{end}}NewRootWithOptions("{{.MainCmdName}}", version, commit, date, {{if .Separated}}dispatch.{{end}}RootOptions{
+ {{if .Separated}}{{.RootOptionsDispatcherFieldName}}: defaultDispatcher{},
+ {{end}}		{{.RootOptionsIOFieldName}}: {{if .Separated}}dispatch.{{end}}CommandIO{
 			Stdin:  stdin,
 			Stdout: stdout,
 			Stderr: stderr,
@@ -37,9 +39,9 @@ func generatedRunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer
 		err = root.Execute(args)
 	}
 	outErr := stderr
-	if outErr == nil && root != nil {
-		outErr = root.outputStderr()
-	}
+    {{if not .Separated}}if outErr == nil && root != nil {
+        outErr = root.outputStderr()
+    }{{end}}
 	generatedRenderError(outErr, err)
 	return generatedExitCode(err)
 }

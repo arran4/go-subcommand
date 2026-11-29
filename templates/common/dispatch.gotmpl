@@ -1,0 +1,33 @@
+{{define "dispatch_action"}}
+    {{if .ReturnsError}}
+    actionErr := {{dispatchLocalName . "dispatcher"}}.{{.DispatchMethod}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
+    if actionErr != nil {
+        var exitCode *cmd.ErrExitCode
+        if errors.As(actionErr, &exitCode) { return actionErr }
+        if errors.Is(actionErr, cmd.ErrPrintHelp) { c.Usage(); return nil }
+        if errors.Is(actionErr, cmd.ErrHelp) {
+            fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+            return nil
+        }
+        if errors.Is(actionErr, cmd.ErrUsage) { return actionErr }
+        return fmt.Errorf("{{dispatchActionName .}} failed: %w", actionErr)
+    }
+    {{else}}
+    {{dispatchLocalName . "dispatcher"}}.{{.DispatchMethod}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
+    {{end}}
+{{end}}
+
+{{- define "acquire_positional_io" -}}
+{{- $p := index . 0 -}}{{- $arg := index . 1 -}}
+{{- if $p.DeferPositionalIO }}
+    {
+        ioArg := {{$arg}}
+        stagedIO = append(stagedIO, func() error {
+            {{template "acquire_io" (list $p "ioArg")}}
+            return nil
+        })
+    }
+{{- else -}}
+    {{- template "acquire_io" . -}}
+{{- end -}}
+{{- end -}}

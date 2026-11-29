@@ -1,0 +1,210 @@
+Action signature compatibility. Each input is an independent source-comment
+application; the harness generates root and nested forms in both modes.
+Only no results or one error result are accepted; other results fail before writing.
+-- input/void.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() { fmt.Println("called") }
+-- input/error.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() error { fmt.Println("called"); return fmt.Errorf("expected failure") }
+-- input/string.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() string { fmt.Println("called"); return "discarded" }
+-- input/string_error.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() (string,error) { fmt.Println("called"); return "discarded",nil }
+-- input/string_int.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() (string,int) { fmt.Println("called"); return "discarded",7 }
+-- input/error_string.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() (error,string) { return nil,"discarded" }
+-- input/error_error.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() (error,error) { return nil,nil }
+-- input/named_string.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() (value string) { fmt.Println("called"); return "discarded" }
+-- input/named_type.go --
+package operations
+import "fmt"
+type Result string
+// Run is a subcommand `probe`.
+func Run() (value Result) { fmt.Println("called"); return Result("discarded") }
+-- input/named_error.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() (err error) { fmt.Println("called"); return fmt.Errorf("expected failure") }
+-- input/named_multiple.go --
+package operations
+import "fmt"
+type Result string
+// Run is a subcommand `probe`.
+func Run() (value Result,err error) { fmt.Println("called"); return Result("discarded"),nil }
+-- input/integer.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() int { return 7 }
+-- input/boolean.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() bool { return true }
+-- input/pointer.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() *string { return nil }
+-- input/slice.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() []string { return nil }
+-- input/map.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() map[string]int { return nil }
+-- input/interface.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() interface{} { return nil }
+-- input/anonymous.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() struct{ Name string } { return struct{ Name string }{Name:"discarded"} }
+-- input/function.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() func() { return func() {} }
+-- input/grouped_errors.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() (first, second error) { return nil,nil }
+-- input/error_nil.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() error { fmt.Println("called"); return nil }
+-- input/exit_code.go --
+package operations
+import ("fmt"; "example.com/signatures/cmd")
+// Run is a subcommand `probe`.
+func Run() error { fmt.Println("called"); return &cmd.ErrExitCode{Code:7} }
+-- input/parenthesized_error.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() (err (error)) { fmt.Println("called"); return nil }
+-- expected/matrix.json --
+[
+  {
+    "Name": "void",
+    "Accepted": true,
+    "Status": 0
+  },
+  {
+    "Name": "error",
+    "Accepted": true,
+    "Status": 1
+  },
+  {
+    "Name": "string",
+    "Accepted": false
+  },
+  {
+    "Name": "string_error",
+    "Accepted": false
+  },
+  {
+    "Name": "string_int",
+    "Accepted": false
+  },
+  {
+    "Name": "error_string",
+    "Accepted": false
+  },
+  {
+    "Name": "error_error",
+    "Accepted": false
+  },
+  {
+    "Name": "named_string",
+    "Accepted": false
+  },
+  {
+    "Name": "named_type",
+    "Accepted": false
+  },
+  {
+    "Name": "named_error",
+    "Accepted": true,
+    "Status": 1
+  },
+  {
+    "Name": "named_multiple",
+    "Accepted": false
+  },
+  {
+    "Name": "integer",
+    "Accepted": false
+  },
+  {
+    "Name": "boolean",
+    "Accepted": false
+  },
+  {
+    "Name": "pointer",
+    "Accepted": false
+  },
+  {
+    "Name": "slice",
+    "Accepted": false
+  },
+  {
+    "Name": "map",
+    "Accepted": false
+  },
+  {
+    "Name": "interface",
+    "Accepted": false
+  },
+  {
+    "Name": "anonymous",
+    "Accepted": false
+  },
+  {
+    "Name": "function",
+    "Accepted": false
+  },
+  {
+    "Name": "grouped_errors",
+    "Accepted": false
+  },
+  {
+    "Name": "error_nil",
+    "Accepted": true,
+    "Status": 0
+  },
+  {
+    "Name": "exit_code",
+    "Accepted": true,
+    "Status": 7
+  },
+  {
+    "Name": "parenthesized_error",
+    "Accepted": true,
+    "Status": 0
+  }
+]
