@@ -3,10 +3,8 @@
 package dispatch
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -138,31 +136,13 @@ func (c *Count) Execute(args []string) (err error) {
 		return nil
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Count(management.Count) (management.Count, error)
+		Count(management.Count) management.Count
 	})
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application count", Method: "Count"}
 	}
 
-	_, actionErr := dispatcher.Count(c.count)
-	if actionErr != nil {
-		var exitCode *cmd.ErrExitCode
-		if errors.As(actionErr, &exitCode) {
-			return actionErr
-		}
-		if errors.Is(actionErr, cmd.ErrPrintHelp) {
-			c.Usage()
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrHelp) {
-			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrUsage) {
-			return actionErr
-		}
-		return fmt.Errorf("count failed: %w", actionErr)
-	}
+	dispatcher.Count(c.count)
 
 	return nil
 }

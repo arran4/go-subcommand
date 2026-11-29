@@ -3,10 +3,8 @@
 package dispatch
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -121,35 +119,15 @@ func (c *Inspect) Execute(args []string) (err error) {
 		return nil
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Inspect() (struct {
+		Inspect() struct {
 			Name management.Name
-		}, interface {
-			Name() management.Name
-		}, error)
+		}
 	})
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application inspect", Method: "Inspect"}
 	}
 
-	_, _, actionErr := dispatcher.Inspect()
-	if actionErr != nil {
-		var exitCode *cmd.ErrExitCode
-		if errors.As(actionErr, &exitCode) {
-			return actionErr
-		}
-		if errors.Is(actionErr, cmd.ErrPrintHelp) {
-			c.Usage()
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrHelp) {
-			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrUsage) {
-			return actionErr
-		}
-		return fmt.Errorf("inspect failed: %w", actionErr)
-	}
+	dispatcher.Inspect()
 
 	return nil
 }

@@ -24,6 +24,5 @@ Versions refer to gosubc, not the target application's Go compiler. The introduc
 | Unmatched argv (plus-minus only) | v0.0.33 | [Guide](../../advanced/plus-minus-parser/#opt-in-unmatched-argv-filter-plus-minus-only) |
 | Unified Requires, typed inference and unified cleanup | v0.0.34 | [Guide](../../advanced/scoped-lifecycle/) |
 | Reusable structural action dispatch and exported separated constructor options | Unreleased | [Guide](../../advanced/structural-dispatch/) |
-| Exact forwarding of multiple action return values (final error handled, other results discarded by Execute) | Unreleased | [Guide](../../advanced/structural-dispatch/) |
 
 See [Compatibility](../../reference/compatibility/) for Go compiler requirements and [releases](https://github.com/arran4/go-subcommand/releases) for release changes.

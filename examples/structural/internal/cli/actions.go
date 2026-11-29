@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"example.com/structural/cmd"
 	"example.com/structural/internal/interactive"
@@ -58,13 +59,30 @@ func Shell() error { return interactive.Demo() }
 //	words: ... Words to echo.
 func Echo(words ...string) { fmt.Println(strings.Join(words, "/")) }
 
+// Arguments is a subcommand `application arguments` -- Parse ordinary Go values.
+// Flags:
+//
+//	verbose: --verbose Enable verbose output.
+//	count: --count Number of items.
+//	delay: --delay Delay duration.
+//	label: --label Optional label pointer.
+//	items: --item Repeated items.
+//	name: @1 Positional name.
+func Arguments(verbose bool, count int, delay time.Duration, label *string, items []string, name string) {
+	labelValue := "<nil>"
+	if label != nil {
+		labelValue = *label
+	}
+	fmt.Printf("arguments:verbose=%t count=%d delay=%s label=%s items=%v name=%s\n", verbose, count, delay, labelValue, items, name)
+}
+
 // Count is a subcommand `application count` -- Preserve named argument and return types.
 // Flags:
 //
 //	count: (parser: "example.com/structural/internal/management".ParseCount) --count Count value.
-func Count(count management.Count) (management.Count, error) {
+func Count(count management.Count) management.Count {
 	fmt.Printf("count:%d\n", count)
-	return count, nil
+	return count
 }
 
 // Write is a subcommand `application write` -- Write using an owned or borrowed stream.
@@ -76,19 +94,19 @@ func Count(count management.Count) (management.Count, error) {
 func Write(resource *management.Resource, out io.WriteCloser) error { return management.Write(out) }
 
 // Inspect is a subcommand `application inspect` -- Preserve anonymous return types.
-func Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+func Inspect() struct{ Name management.Name } {
 	fmt.Println("standalone:inspect")
-	return struct{ Name management.Name }{Name: "standalone"}, management.Named{}, nil
+	return struct{ Name management.Name }{Name: "standalone"}
 }
 
 // Read is a subcommand `application read` -- Read a borrowed input stream.
 // Flags:
 //
 //	in: (default: "-") --in Input stream.
-func Read(in io.ReadCloser) (string, error) {
+func Read(in io.ReadCloser) error {
 	data, err := io.ReadAll(in)
 	fmt.Print(string(data))
-	return string(data), err
+	return err
 }
 
 // Fail is a subcommand `application fail` -- Preserve process error conventions.
@@ -115,4 +133,7 @@ func Fail(kind string) error {
 func Save(out io.Writer) error { return management.Write(out) }
 
 // Pair is a subcommand `application pair` -- Preserve types with colliding package names.
-func Pair() (management.Name, errors.Name, error) { return "one", "two", nil }
+// Flags:
+//
+//	value: (parser: "example.com/structural/internal/other".ParseName) --value Shared named value.
+func Pair(value errors.Name) management.Name { return management.Name(value) }

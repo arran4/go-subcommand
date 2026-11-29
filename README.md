@@ -1066,9 +1066,25 @@ dispatcher-package: dispatch
 ```
 
 `--separate-dispatch=false` keeps ordinary generation even when a package name
-is configured. Layout switching removes obsolete generator-owned Go files;
-handwritten files are retained. Existing `--force` rules still apply to extra
-handwritten files in output directories.
+is configured. When switching layouts or package names, use the existing broad
+cleanup of generated output directories:
+
+```sh
+gosubc generate --clean --force --separate-dispatch
+# To return to ordinary generation:
+gosubc generate --clean --force --separate-dispatch=false
+```
+
+Keep handwritten extensions outside generated directories where practical.
+Cleanup retains handwritten files; `--force` allows extra files in output
+directories. Other generated files in those directories can be removed by cleanup.
+
+Both modes generate root and subcommand tests. Separated tests use test-only
+structural receivers to check routing, invocation and parsed values, plus help,
+unknown flags and missing methods. Execution cases requiring arbitrary custom
+values or business dependencies explicitly skip and need application fixtures.
+Actions support zero or one result: `error` is handled normally and other
+results are discarded by `Execute`. Multiple action results remain unsupported.
 
 See the [complete integration guide](https://arran4.github.io/go-subcommand/docs/advanced/structural-dispatch/)
 and the [standalone example](examples/structural/) for annotated actions, partial

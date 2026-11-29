@@ -43,6 +43,37 @@ is the application's compiler requirement; running the generator requires Go
 
 The interactive tests cover help, aliases, typed missing methods, invalid argv,
 provider/guard failure and order, cleanup, fresh roots, constructor context,
-borrowed input/output, variadics, multiple results and exact anonymous return
-types. Use the [integration guide](https://arran4.github.io/go-subcommand/docs/advanced/structural-dispatch/)
+borrowed input/output, variadics, single named results and exact anonymous return
+types. Multiple action results remain unsupported. Generated root and subcommand
+tests use private structural receivers to verify parsed arguments and invocation;
+execution cases requiring custom inputs or business dependencies explicitly skip. Use the [integration guide](https://arran4.github.io/go-subcommand/docs/advanced/structural-dispatch/)
 for receiver nil semantics, safe fallback and package organization.
+
+
+The same module also supplies `cmd/support`: its action package owns custom
+parsers, providers, initializers, default expressions and named types without
+importing the generated dispatcher. It deliberately uses colliding package names
+(`errors` and `testing`) and a source alias (`alt`). Run:
+
+```sh
+GOTOOLCHAIN=go1.22.12 go run ./cmd/support --name Ada
+GOTOOLCHAIN=go1.22.12 go run ./cmd/support nested work
+GOTOOLCHAIN=go1.22.12 go run ./cmd/support named work
+GOTOOLCHAIN=go1.22.12 go run ./cmd/support remote work
+```
+
+The first invocation prints:
+
+```text
+parse:Ada
+initialize:local
+provide:local
+root:parsed:Ada:local-resource:local-default
+```
+
+The complete sources are [operations](internal/operations/operations.go) and
+[supportvalues](internal/supportvalues/values.go). The integration guide includes
+the remote invocation's output and generated-test limitations. `TestDispatchSupportingImports`
+compiles and runs this source in ordinary and separated modes with all three
+parser backends and Go 1.22.12. `TestStructuralDispatch` tests the full embedded
+application, including generated tests and a custom dispatcher package name.

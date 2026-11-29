@@ -52,8 +52,16 @@ func plusMinusAllParameters(data any) []*model.FunctionParameter {
 	seenParamName := make(map[string]bool)
 	seenShort := make(map[string]bool)
 	seenLong := make(map[string]bool)
+	shadowedFields := make(map[string]bool)
+	rememberFields := func(parameters []*model.FunctionParameter) {
+		for _, p := range parameters {
+			if !p.Inherited {
+				shadowedFields[p.ValueFieldName()] = true
+			}
+		}
+	}
 
-	addParam := func(p *model.FunctionParameter, isInherited bool) {
+	addParam := func(p *model.FunctionParameter, isInherited bool, owner string) {
 		if p.IsPositional || p.HasGenerator() || p.HasConstructor() || p.IsUnmatchedArgv {
 			return
 		}
@@ -92,7 +100,9 @@ func plusMinusAllParameters(data any) []*model.FunctionParameter {
 		if isInherited {
 			inheritedParam := *p
 			inheritedParam.Inherited = true
-			if inheritedParam.InheritedFrom == "" {
+			if owner != "" && shadowedFields[p.ValueFieldName()] {
+				inheritedParam.InheritedFrom = owner + "." + p.ValueFieldName()
+			} else if inheritedParam.InheritedFrom == "" {
 				inheritedParam.InheritedFrom = p.Name
 			}
 			inheritedParam.ShortAliases = uniqueShort
@@ -106,22 +116,24 @@ func plusMinusAllParameters(data any) []*model.FunctionParameter {
 	switch cmd := data.(type) {
 	case *model.Command:
 		for _, p := range cmd.Parameters {
-			addParam(p, false)
+			addParam(p, false, "")
 		}
 	case *model.SubCommand:
 		for _, p := range cmd.Parameters {
-			addParam(p, p.Inherited)
+			addParam(p, p.Inherited, "")
 		}
+		rememberFields(cmd.Parameters)
 		curr := cmd.Parent
 		for curr != nil {
 			for _, p := range curr.Parameters {
-				addParam(p, true)
+				addParam(p, true, curr.SubCommandStructName)
 			}
+			rememberFields(curr.Parameters)
 			curr = curr.Parent
 		}
 		if cmd.Command != nil {
 			for _, p := range cmd.Command.Parameters {
-				addParam(p, true)
+				addParam(p, true, "RootCmd")
 			}
 		}
 	}

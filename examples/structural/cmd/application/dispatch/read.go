@@ -157,9 +157,7 @@ func (c *Read) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Read(io.ReadCloser) (string, error)
-	})
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Read(io.ReadCloser) error })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application read", Method: "Read"}
 	}
@@ -182,7 +180,7 @@ func (c *Read) Execute(args []string) (err error) {
 		}
 	}
 
-	_, actionErr := dispatcher.Read(c.in)
+	actionErr := dispatcher.Read(c.in)
 	if actionErr != nil {
 		var exitCode *cmd.ErrExitCode
 		if errors.As(actionErr, &exitCode) {

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"example.com/structural/cmd"
 	"example.com/structural/internal/interactive"
@@ -63,13 +64,30 @@ func Shell() error { return interactive.Demo() }
 //	words: ... Words to echo.
 func Echo(words ...string) { fmt.Println(strings.Join(words, "/")) }
 
+// Arguments is a subcommand `application arguments` -- Parse ordinary Go values.
+// Flags:
+//
+//	verbose: --verbose Enable verbose output.
+//	count: --count Number of items.
+//	delay: --delay Delay duration.
+//	label: --label Optional label pointer.
+//	items: --item Repeated items.
+//	name: @1 Positional name.
+func Arguments(verbose bool, count int, delay time.Duration, label *string, items []string, name string) {
+	labelValue := "<nil>"
+	if label != nil {
+		labelValue = *label
+	}
+	fmt.Printf("arguments:verbose=%t count=%d delay=%s label=%s items=%v name=%s\n", verbose, count, delay, labelValue, items, name)
+}
+
 // Count is a subcommand `application count` -- Preserve named argument and return types.
 // Flags:
 //
 //	count: (parser: "example.com/structural/internal/management".ParseCount) --count Count value.
-func Count(count management.Count) (management.Count, error) {
+func Count(count management.Count) management.Count {
 	fmt.Printf("count:%d\n", count)
-	return count, nil
+	return count
 }
 
 // Write is a subcommand `application write` -- Write using an owned or borrowed stream.
@@ -81,19 +99,19 @@ func Count(count management.Count) (management.Count, error) {
 func Write(resource *management.Resource, out io.WriteCloser) error { return management.Write(out) }
 
 // Inspect is a subcommand `application inspect` -- Preserve anonymous return types.
-func Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+func Inspect() struct{ Name management.Name } {
 	fmt.Println("standalone:inspect")
-	return struct{ Name management.Name }{Name: "standalone"}, management.Named{}, nil
+	return struct{ Name management.Name }{Name: "standalone"}
 }
 
 // Read is a subcommand `application read` -- Read a borrowed input stream.
 // Flags:
 //
 //	in: (default: "-") --in Input stream.
-func Read(in io.ReadCloser) (string, error) {
+func Read(in io.ReadCloser) error {
 	data, err := io.ReadAll(in)
 	fmt.Print(string(data))
-	return string(data), err
+	return err
 }
 
 // Fail is a subcommand `application fail` -- Preserve process error conventions.
@@ -120,7 +138,10 @@ func Fail(kind string) error {
 func Save(out io.Writer) error { return management.Write(out) }
 
 // Pair is a subcommand `application pair` -- Preserve types with colliding package names.
-func Pair() (management.Name, errors.Name, error) { return "one", "two", nil }
+// Flags:
+//
+//	value: (parser: "example.com/structural/internal/other".ParseName) --value Shared named value.
+func Pair(value errors.Name) management.Name { return management.Name(value) }
 -- input/internal/interactive/interactive.go --
 package interactive
 
@@ -227,9 +248,9 @@ func (r *fullReceiver) Save(out io.Writer) error {
 func (*fullReceiver) Echo(words ...string) {
 	management.Events = append(management.Events, strings.Join(words, "/"))
 }
-func (*fullReceiver) Count(count management.Count) (management.Count, error) {
+func (*fullReceiver) Count(count management.Count) management.Count {
 	management.Events = append(management.Events, "count")
-	return count, nil
+	return count
 }
 func (*fullReceiver) Root(context management.Context) {
 	if context.Label != "embedded" {
@@ -242,17 +263,17 @@ func (*fullReceiver) ContextShow(context management.Context) {
 	management.Events = append(management.Events, "context:"+context.Label)
 }
 
-func (*fullReceiver) Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+func (*fullReceiver) Inspect() struct{ Name management.Name } {
 	management.Events = append(management.Events, "inspect")
-	return struct{ Name management.Name }{Name: "embedded"}, management.Named{}, nil
+	return struct{ Name management.Name }{Name: "embedded"}
 }
-func (*fullReceiver) Read(in io.ReadCloser) (string, error) {
-	data, err := io.ReadAll(in)
-	return string(data), err
+func (*fullReceiver) Read(in io.ReadCloser) error {
+	_, err := io.ReadAll(in)
+	return err
 }
 func (*fullReceiver) Fail(kind string) error { return fmt.Errorf("receiver action failed") }
 
-func (*fullReceiver) Pair() (management.Name, other.Name, error) { return "one", "two", nil }
+func (*fullReceiver) Pair(value other.Name) management.Name { return management.Name(value) }
 
 type borrowed struct {
 	bytes.Buffer
@@ -264,7 +285,7 @@ func (b *borrowed) Close() error { b.Closed = true; return nil }
 func TestEmbedded(t *testing.T) {
 	var output bytes.Buffer
 	r := &Receiver{Session: &Session{Name: "initial"}, Out: &output}
- management.Events=nil
+	management.Events = nil
 	streams := dispatch.CommandIO{Stdout: &output, Stderr: &output}
 	for _, args := range [][]string{{"session", "list", "--all"}, {"session", "switch", "work"}, {"session", "ls"}} {
 		if err := Execute(r, streams, args); err != nil {
@@ -277,12 +298,16 @@ func TestEmbedded(t *testing.T) {
 	if r.Session.Name != "work" || r.Session.Lists != 2 {
 		t.Fatal(r.Session)
 	}
- if want:=[]string{"init:session","init:session","init:session"};!reflect.DeepEqual(management.Events,want){t.Fatal(management.Events)}
- management.FailInitializer=true
- initializationErr:=Execute(r,streams,[]string{"session","list"})
- management.FailInitializer=false
- var initializationMissing *dispatch.ErrDispatcherMethodNotImplemented
- if initializationErr==nil||errors.As(initializationErr,&initializationMissing)||r.Session.Lists!=2{t.Fatalf("initializer failure: %v",initializationErr)}
+	if want := []string{"init:session", "init:session", "init:session"}; !reflect.DeepEqual(management.Events, want) {
+		t.Fatal(management.Events)
+	}
+	management.FailInitializer = true
+	initializationErr := Execute(r, streams, []string{"session", "list"})
+	management.FailInitializer = false
+	var initializationMissing *dispatch.ErrDispatcherMethodNotImplemented
+	if initializationErr == nil || errors.As(initializationErr, &initializationMissing) || r.Session.Lists != 2 {
+		t.Fatalf("initializer failure: %v", initializationErr)
+	}
 
 	for _, args := range [][]string{{"session", "switch"}, {"session", "list", "--bogus"}, {"session", "bogus"}} {
 		err := Execute(r, streams, args)
@@ -325,7 +350,7 @@ func TestHelpAndRejectionsHaveNoBusinessEffects(t *testing.T) {
 	if err := os.WriteFile(target, []byte("keep"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{{"write", "--out", target}, {"save", target}, {"session","list","--all"}} {
+	for _, args := range [][]string{{"write", "--out", target}, {"save", target}, {"session", "list", "--all"}} {
 		var missing *dispatch.ErrDispatcherMethodNotImplemented
 		if err := Execute(nil, streams, args); !errors.As(err, &missing) {
 			t.Fatalf("%v: %v", args, err)
@@ -438,9 +463,11 @@ var Events []string
 var FailProvider, FailGuard, FailInitializer bool
 
 func InitializeSession() error {
- Events=append(Events,"init:session")
- if FailInitializer {return fmt.Errorf("initializer failed")}
- return nil
+	Events = append(Events, "init:session")
+	if FailInitializer {
+		return fmt.Errorf("initializer failed")
+	}
+	return nil
 }
 
 type Resource struct{}
@@ -467,6 +494,87 @@ func Write(out io.Writer) error { _, err := fmt.Fprintln(out, "standalone:write"
 package errors
 
 type Name string
+
+func ParseName(value string) (Name, error) { return Name(value), nil }
+-- input/internal/operations/operations.go --
+// Package errors deliberately collides with the generated errors import.
+package errors
+
+import (
+	alt "example.com/structural/internal/supportvalues"
+	"fmt"
+)
+
+func ParseName(value string) (string, error) {
+	fmt.Println("parse:" + value)
+	return "parsed:" + value, nil
+}
+func OpenResource() (string, error) { fmt.Println("provide:local"); return "local-resource", nil }
+func Initialize() error             { fmt.Println("initialize:local"); return nil }
+func DefaultLabel() string          { return "local-default" }
+
+type Name string
+
+func ParseTyped(value string) (Name, error) {
+	fmt.Println("parse-typed:" + value)
+	return Name("typed:" + value), nil
+}
+
+// Root is a subcommand `support` -- Same-package command infrastructure.
+// Initializer: Initialize
+// Flags:
+//
+//	name: (parser: ParseName) --name Name to convert.
+//	resource: (generator: OpenResource) Local resource.
+//	label: (default: errors.DefaultLabel()) --label Local default expression.
+func Root(name, resource, label string) error {
+	fmt.Printf("root:%s:%s:%s\n", name, resource, label)
+	return nil
+}
+
+// Nested is a subcommand `support nested` -- Same-package nested infrastructure.
+// Flags:
+//
+//	name: (parser: ParseName) @1 Name to convert.
+//	resource: (generator: OpenResource) Local resource.
+//	label: (default: errors.DefaultLabel()) --label Local default expression.
+func Nested(name, resource, label string) error {
+	fmt.Printf("nested:%s:%s:%s\n", name, resource, label)
+	return nil
+}
+
+// Named is a subcommand `support named` -- Preserve action-package named types.
+// Flags:
+//
+//	name: (parser: ParseTyped) @1 Named value.
+func Named(name Name) error { fmt.Printf("named:%s\n", name); return nil }
+
+// Remote is a subcommand `support remote` -- Separate-package infrastructure and aliases.
+// Initializer: "example.com/structural/internal/supportvalues".Initialize
+// Flags:
+//
+//	name: (parser: "example.com/structural/internal/supportvalues".ParseName) @1 Named value.
+//	resource: (generator: "example.com/structural/internal/supportvalues".OpenResource) Remote resource.
+//	label: (default: alt.DefaultLabel()) --label Remote default.
+func Remote(name alt.Name, resource, label string) error {
+	fmt.Printf("remote:%s:%s:%s\n", name, resource, label)
+	return nil
+}
+-- input/internal/supportvalues/values.go --
+// Package testing exercises import names that differ from the path base.
+package testing
+
+import "fmt"
+
+type Name string
+
+func ParseName(value string) (Name, error) {
+	fmt.Println("parse-remote:" + value)
+	return Name("remote:" + value), nil
+}
+func OpenResource() (string, error) { fmt.Println("provide:remote"); return "remote-resource", nil }
+func Initialize() error             { fmt.Println("initialize:remote"); return nil }
+func DefaultLabel() string          { return "remote-default" }
 -- expected/cmd/AGENTS.md --
 <!-- Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT. -->
 All code under /cmd is generated code, do not place files here.
@@ -544,6 +652,409 @@ func Process(files ...string) {}
 ## Important Note
 
 Do not edit files in this directory directly if you can avoid it. They are overwritten on every generation. Modify the source code comments instead.
+-- expected/cmd/application/dispatch/arguments.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*Arguments)(nil)
+
+type Arguments struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	verbose     bool
+	count       int
+	delay       time.Duration
+	label       *string
+	items       []string
+	name        string
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataArguments struct {
+	*Arguments
+	Recursive bool
+}
+
+func (c *Arguments) Usage() {
+	err := executeUsage(c.outputStderr(), "arguments_usage.txt", UsageDataArguments{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Arguments) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Arguments) commandPath() string { return "application arguments" }
+
+func (c *Arguments) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "arguments_usage.txt", UsageDataArguments{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Arguments) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+
+			case "verbose":
+				if hasValue {
+					b, err := strconv.ParseBool(value)
+					if err != nil {
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+					}
+					c.verbose = b
+				} else {
+					c.verbose = true
+				}
+
+			case "count":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				v, err := strconv.Atoi(value)
+				if err != nil {
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid integer value for flag %s: %s", name, value)
+				}
+				c.count = v
+
+			case "delay":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				v, err := time.ParseDuration(value)
+				if err != nil {
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid duration value for flag %s: %s", name, value)
+				}
+				c.delay = v
+
+			case "label":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				s := value
+				c.label = &s
+
+			case "items", "item":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				c.items = append(c.items, value)
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) < 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
+	}
+	// Handle positional argument name
+	{
+		argIndex := 0
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			c.name = argVal
+		} else {
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Arguments(bool, int, time.Duration, *string, []string, string)
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application arguments", Method: "Arguments"}
+	}
+
+	dispatcher.Arguments(c.verbose, c.count, c.delay, c.label, c.items, c.name)
+
+	return nil
+}
+
+func (c *RootCmd) NewArguments() *Arguments {
+	set := flag.NewFlagSet("arguments", flag.ContinueOnError)
+	v := &Arguments{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+
+	set.BoolVar(&v.verbose, "verbose", false, "Enable verbose output.")
+
+	set.IntVar(&v.count, "count", 0, "Number of items.")
+
+	if d, err := time.ParseDuration("0"); err == nil {
+		set.DurationVar(&v.delay, "delay", d, "Delay duration.")
+	} else {
+		set.DurationVar(&v.delay, "delay", 0, "Delay duration.")
+	}
+
+	set.Func("label", "Optional label pointer.", func(s string) error {
+		v.label = &s
+		return nil
+	})
+
+	set.Var((*StringSlice)(&v.items), "item", "Repeated items.")
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/arguments_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+	"time"
+)
+
+type testArgumentsDispatcher struct {
+	called bool
+	arg0   bool
+	arg1   int
+	arg2   time.Duration
+	arg3   *string
+	arg4   []string
+	arg5   string
+}
+
+func (receiver *testArgumentsDispatcher) Arguments(arg0 bool, arg1 int, arg2 time.Duration, arg3 *string, arg4 []string, arg5 string) {
+	receiver.called = true
+	receiver.arg0 = arg0
+	receiver.arg1 = arg1
+	receiver.arg2 = arg2
+	receiver.arg3 = arg3
+	receiver.arg4 = arg4
+	receiver.arg5 = arg5
+
+}
+
+func TestArguments_Execute(t *testing.T) {
+
+	receiver := &testArgumentsDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"arguments", "--verbose", "--count", "1", "--delay", "1s", "--label", "test", "--item", "test", "test"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["arguments"]().(*Arguments)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.verbose) {
+		t.Errorf("action argument verbose = %#v, parsed value = %#v", receiver.arg0, cmd.verbose)
+	}
+	if !reflect.DeepEqual(receiver.arg0, bool(true)) {
+		t.Errorf("parsed verbose = %#v, expected %#v", receiver.arg0, bool(true))
+	}
+
+	if !reflect.DeepEqual(receiver.arg1, cmd.count) {
+		t.Errorf("action argument count = %#v, parsed value = %#v", receiver.arg1, cmd.count)
+	}
+	if !reflect.DeepEqual(receiver.arg1, int(1)) {
+		t.Errorf("parsed count = %#v, expected %#v", receiver.arg1, int(1))
+	}
+
+	if !reflect.DeepEqual(receiver.arg2, cmd.delay) {
+		t.Errorf("action argument delay = %#v, parsed value = %#v", receiver.arg2, cmd.delay)
+	}
+	if !reflect.DeepEqual(receiver.arg2, time.Duration(1000000000)) {
+		t.Errorf("parsed delay = %#v, expected %#v", receiver.arg2, time.Duration(1000000000))
+	}
+
+	if !reflect.DeepEqual(receiver.arg3, cmd.label) {
+		t.Errorf("action argument label = %#v, parsed value = %#v", receiver.arg3, cmd.label)
+	}
+	if !reflect.DeepEqual(receiver.arg3, &[]string{string("test")}[0]) {
+		t.Errorf("parsed label = %#v, expected %#v", receiver.arg3, &[]string{string("test")}[0])
+	}
+
+	if !reflect.DeepEqual(receiver.arg4, cmd.items) {
+		t.Errorf("action argument items = %#v, parsed value = %#v", receiver.arg4, cmd.items)
+	}
+	if !reflect.DeepEqual(receiver.arg4, []string{string("test")}) {
+		t.Errorf("parsed items = %#v, expected %#v", receiver.arg4, []string{string("test")})
+	}
+
+	if !reflect.DeepEqual(receiver.arg5, cmd.name) {
+		t.Errorf("action argument name = %#v, parsed value = %#v", receiver.arg5, cmd.name)
+	}
+	if !reflect.DeepEqual(receiver.arg5, string("test")) {
+		t.Errorf("parsed name = %#v, expected %#v", receiver.arg5, string("test"))
+	}
+
+}
+
+func TestArguments_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"arguments"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestArguments_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"arguments", "--verbose", "--count", "1", "--delay", "1s", "--label", "test", "--item", "test", "test"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application arguments" || missing.Method != "Arguments" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
 -- expected/cmd/application/dispatch/context.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
 
@@ -934,16 +1445,182 @@ func (c *Context) NewContextShow() *ContextShow {
 	}
 	return v
 }
+-- expected/cmd/application/dispatch/context_show_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	"example.com/structural/internal/management"
+)
+
+type testContextShowDispatcher struct {
+	called bool
+	arg0   management.Context
+}
+
+func (receiver *testContextShowDispatcher) ContextShow(arg0 management.Context) {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+}
+
+func TestContextShow_Execute(t *testing.T) {
+
+	receiver := &testContextShowDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"context", "show"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["context"]().(*Context).SubCommands["show"]().(*ContextShow)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.context) {
+		t.Errorf("action argument context = %#v, parsed value = %#v", receiver.arg0, cmd.context)
+	}
+
+}
+
+func TestContextShow_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"context", "show"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestContextShow_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"context", "show"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application context show" || missing.Method != "ContextShow" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
+-- expected/cmd/application/dispatch/context_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	"example.com/structural/internal/management"
+)
+
+type testContextDispatcher struct {
+	called bool
+	arg0   management.Context
+}
+
+func (receiver *testContextDispatcher) Context(arg0 management.Context) {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+}
+
+func TestContext_Execute(t *testing.T) {
+
+	receiver := &testContextDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"context"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["context"]().(*Context)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.context) {
+		t.Errorf("action argument context = %#v, parsed value = %#v", receiver.arg0, cmd.context)
+	}
+
+}
+
+func TestContext_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"context"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestContext_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"context"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application context" || missing.Method != "Context" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
 -- expected/cmd/application/dispatch/count.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
 
 package dispatch
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -1075,31 +1752,13 @@ func (c *Count) Execute(args []string) (err error) {
 		return nil
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Count(management.Count) (management.Count, error)
+		Count(management.Count) management.Count
 	})
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application count", Method: "Count"}
 	}
 
-	_, actionErr := dispatcher.Count(c.count)
-	if actionErr != nil {
-		var exitCode *cmd.ErrExitCode
-		if errors.As(actionErr, &exitCode) {
-			return actionErr
-		}
-		if errors.Is(actionErr, cmd.ErrPrintHelp) {
-			c.Usage()
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrHelp) {
-			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrUsage) {
-			return actionErr
-		}
-		return fmt.Errorf("count failed: %w", actionErr)
-	}
+	dispatcher.Count(c.count)
 
 	return nil
 }
@@ -1150,6 +1809,92 @@ func (c *RootCmd) NewCount() *Count {
 		}
 	}
 	return v
+}
+-- expected/cmd/application/dispatch/count_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	"example.com/structural/internal/management"
+)
+
+type testCountDispatcher struct {
+	called bool
+	arg0   management.Count
+}
+
+func (receiver *testCountDispatcher) Count(arg0 management.Count) management.Count {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+	var result management.Count
+	return result
+}
+
+func TestCount_Execute(t *testing.T) {
+	t.Skip("custom parsing requires application-provided test inputs")
+	receiver := &testCountDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"count"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["count"]().(*Count)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.count) {
+		t.Errorf("action argument count = %#v, parsed value = %#v", receiver.arg0, cmd.count)
+	}
+
+}
+
+func TestCount_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"count"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestCount_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"count"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application count" || missing.Method != "Count" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
 }
 -- expected/cmd/application/dispatch/echo.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
@@ -1328,6 +2073,91 @@ func (c *RootCmd) NewEcho() *Echo {
 		}
 	}
 	return v
+}
+-- expected/cmd/application/dispatch/echo_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+)
+
+type testEchoDispatcher struct {
+	called bool
+	arg0   []string
+}
+
+func (receiver *testEchoDispatcher) Echo(arg0 ...string) {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+}
+
+func TestEcho_Execute(t *testing.T) {
+
+	receiver := &testEchoDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"echo", "test"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["echo"]().(*Echo)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.words) {
+		t.Errorf("action argument words = %#v, parsed value = %#v", receiver.arg0, cmd.words)
+	}
+	if !reflect.DeepEqual(receiver.arg0, []string{string("test")}) {
+		t.Errorf("parsed words = %#v, expected %#v", receiver.arg0, []string{string("test")})
+	}
+
+}
+
+func TestEcho_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"echo"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestEcho_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"echo", "test"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application echo" || missing.Method != "Echo" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
 }
 -- expected/cmd/application/dispatch/fail.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
@@ -1529,6 +2359,93 @@ func (c *RootCmd) NewFail() *Fail {
 		}
 	}
 	return v
+}
+-- expected/cmd/application/dispatch/fail_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+)
+
+type testFailDispatcher struct {
+	called bool
+	arg0   string
+}
+
+func (receiver *testFailDispatcher) Fail(arg0 string) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+	var result error
+	return result
+}
+
+func TestFail_Execute(t *testing.T) {
+
+	receiver := &testFailDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"fail", "test"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["fail"]().(*Fail)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.kind) {
+		t.Errorf("action argument kind = %#v, parsed value = %#v", receiver.arg0, cmd.kind)
+	}
+	if !reflect.DeepEqual(receiver.arg0, string("test")) {
+		t.Errorf("parsed kind = %#v, expected %#v", receiver.arg0, string("test"))
+	}
+
+}
+
+func TestFail_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"fail"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestFail_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"fail", "test"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application fail" || missing.Method != "Fail" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
 }
 -- expected/cmd/application/dispatch/flag_helpers.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
@@ -2699,16 +3616,132 @@ func (c *History) NewHistoryScreen() *HistoryScreen {
 	}
 	return v
 }
+-- expected/cmd/application/dispatch/history_screen_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"testing"
+)
+
+type testHistoryScreenDispatcher struct {
+	called bool
+}
+
+func (receiver *testHistoryScreenDispatcher) HistoryScreen() {
+	receiver.called = true
+
+}
+
+func TestHistoryScreen_Execute(t *testing.T) {
+
+	receiver := &testHistoryScreenDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"history", "screen"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+
+}
+
+func TestHistoryScreen_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"history", "screen"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestHistoryScreen_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"history", "screen"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application history screen" || missing.Method != "HistoryScreen" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
+-- expected/cmd/application/dispatch/history_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"testing"
+)
+
+func TestHistory_Execute(t *testing.T) {
+
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"history"}
+
+	args = append(args, "unknown-command")
+	if err := root.Execute(args); err == nil {
+		t.Fatal("expected an unknown-command error")
+	}
+
+}
+
+func TestHistory_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"history"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
 -- expected/cmd/application/dispatch/inspect.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
 
 package dispatch
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
@@ -2823,35 +3856,15 @@ func (c *Inspect) Execute(args []string) (err error) {
 		return nil
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Inspect() (struct {
+		Inspect() struct {
 			Name management.Name
-		}, interface {
-			Name() management.Name
-		}, error)
+		}
 	})
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application inspect", Method: "Inspect"}
 	}
 
-	_, _, actionErr := dispatcher.Inspect()
-	if actionErr != nil {
-		var exitCode *cmd.ErrExitCode
-		if errors.As(actionErr, &exitCode) {
-			return actionErr
-		}
-		if errors.Is(actionErr, cmd.ErrPrintHelp) {
-			c.Usage()
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrHelp) {
-			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrUsage) {
-			return actionErr
-		}
-		return fmt.Errorf("inspect failed: %w", actionErr)
-	}
+	dispatcher.Inspect()
 
 	return nil
 }
@@ -2894,22 +3907,98 @@ func (c *RootCmd) NewInspect() *Inspect {
 	}
 	return v
 }
+-- expected/cmd/application/dispatch/inspect_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"testing"
+
+	"example.com/structural/internal/management"
+)
+
+type testInspectDispatcher struct {
+	called bool
+}
+
+func (receiver *testInspectDispatcher) Inspect() struct{ Name management.Name } {
+	receiver.called = true
+
+	var result struct{ Name management.Name }
+	return result
+}
+
+func TestInspect_Execute(t *testing.T) {
+
+	receiver := &testInspectDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"inspect"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+
+}
+
+func TestInspect_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"inspect"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestInspect_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"inspect"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application inspect" || missing.Method != "Inspect" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
 -- expected/cmd/application/dispatch/pair.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
 
 package dispatch
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	"example.com/structural/cmd"
 	"example.com/structural/internal/management"
-	errors_2 "example.com/structural/internal/other"
+	errors "example.com/structural/internal/other"
 )
 
 var _ Cmd = (*Pair)(nil)
@@ -2917,6 +4006,7 @@ var _ Cmd = (*Pair)(nil)
 type Pair struct {
 	*RootCmd
 	Flags       *flag.FlagSet
+	value       errors.Name
 	SubCommands map[string]func() Cmd
 }
 
@@ -2972,6 +4062,21 @@ func (c *Pair) Execute(args []string) (err error) {
 			_ = value
 			_ = hasValue
 			switch name {
+
+			case "value":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				v, err := errors.ParseName(value)
+				if err != nil {
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid example.com/structural/internal/other.Name value for flag %s: %s", name, value)
+				}
+				c.value = errors.Name(v)
 			default:
 				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
@@ -2985,6 +4090,7 @@ func (c *Pair) Execute(args []string) (err error) {
 					return nil
 				}
 				found := false
+
 				if !found {
 					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
@@ -3019,31 +4125,13 @@ func (c *Pair) Execute(args []string) (err error) {
 		return nil
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Pair() (management.Name, errors_2.Name, error)
+		Pair(errors.Name) management.Name
 	})
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application pair", Method: "Pair"}
 	}
 
-	_, _, actionErr := dispatcher.Pair()
-	if actionErr != nil {
-		var exitCode *cmd.ErrExitCode
-		if errors.As(actionErr, &exitCode) {
-			return actionErr
-		}
-		if errors.Is(actionErr, cmd.ErrPrintHelp) {
-			c.Usage()
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrHelp) {
-			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrUsage) {
-			return actionErr
-		}
-		return fmt.Errorf("pair failed: %w", actionErr)
-	}
+	dispatcher.Pair(c.value)
 
 	return nil
 }
@@ -3056,6 +4144,15 @@ func (c *RootCmd) NewPair() *Pair {
 		SubCommands: make(map[string]func() Cmd),
 	}
 	set.SetOutput(v.outputStderr())
+
+	set.Func("value", "Shared named value.", func(s string) error {
+		parsed, err := errors.ParseName(s)
+		if err != nil {
+			return err
+		}
+		v.value = errors.Name(parsed)
+		return nil
+	})
 	set.Usage = v.Usage
 
 	v.SubCommands["help"] = func() Cmd {
@@ -3085,6 +4182,93 @@ func (c *RootCmd) NewPair() *Pair {
 		}
 	}
 	return v
+}
+-- expected/cmd/application/dispatch/pair_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	"example.com/structural/internal/management"
+	errors "example.com/structural/internal/other"
+)
+
+type testPairDispatcher struct {
+	called bool
+	arg0   errors.Name
+}
+
+func (receiver *testPairDispatcher) Pair(arg0 errors.Name) management.Name {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+	var result management.Name
+	return result
+}
+
+func TestPair_Execute(t *testing.T) {
+	t.Skip("custom parsing requires application-provided test inputs")
+	receiver := &testPairDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"pair"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["pair"]().(*Pair)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.value) {
+		t.Errorf("action argument value = %#v, parsed value = %#v", receiver.arg0, cmd.value)
+	}
+
+}
+
+func TestPair_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"pair"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestPair_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"pair"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application pair" || missing.Method != "Pair" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
 }
 -- expected/cmd/application/dispatch/read.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
@@ -3246,9 +4430,7 @@ func (c *Read) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Read(io.ReadCloser) (string, error)
-	})
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Read(io.ReadCloser) error })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application read", Method: "Read"}
 	}
@@ -3271,7 +4453,7 @@ func (c *Read) Execute(args []string) (err error) {
 		}
 	}
 
-	_, actionErr := dispatcher.Read(c.in)
+	actionErr := dispatcher.Read(c.in)
 	if actionErr != nil {
 		var exitCode *cmd.ErrExitCode
 		if errors.As(actionErr, &exitCode) {
@@ -3336,6 +4518,91 @@ func (c *RootCmd) NewRead() *Read {
 		}
 	}
 	return v
+}
+-- expected/cmd/application/dispatch/read_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"io"
+	"reflect"
+	"testing"
+)
+
+type testReadDispatcher struct {
+	called bool
+	arg0   io.ReadCloser
+}
+
+func (receiver *testReadDispatcher) Read(arg0 io.ReadCloser) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+	var result error
+	return result
+}
+
+func TestRead_Execute(t *testing.T) {
+
+	receiver := &testReadDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"read", "--in", "-"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["read"]().(*Read)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.in) {
+		t.Errorf("action argument in = %#v, parsed value = %#v", receiver.arg0, cmd.in)
+	}
+
+}
+
+func TestRead_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"read"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestRead_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"read", "--in", "-"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application read" || missing.Method != "Read" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
 }
 -- expected/cmd/application/dispatch/root.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
@@ -3547,6 +4814,12 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	}
 	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewArguments() })
+		c.Commands["arguments"] = subCmd
+
+	}
 
 	{
 		subCmd := NewLazyCommand(func() Cmd { return c.NewContext() })
@@ -3807,6 +5080,90 @@ func (c *RootCmd) Execute(args []string) (err error) {
 
 	return nil
 }
+-- expected/cmd/application/dispatch/root_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	"example.com/structural/internal/management"
+)
+
+type testRootDispatcher struct {
+	called bool
+	arg0   management.Context
+}
+
+func (receiver *testRootDispatcher) Root(arg0 management.Context) {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+}
+
+func TestRoot_Execute(t *testing.T) {
+
+	receiver := &testRootDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.context) {
+		t.Errorf("action argument context = %#v, parsed value = %#v", receiver.arg0, cmd.context)
+	}
+
+}
+
+func TestRoot_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestRoot_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application" || missing.Method != "Root" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
 -- expected/cmd/application/dispatch/run.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
 
@@ -3975,6 +5332,90 @@ func (c *RootCmd) NewRun() *Run {
 		}
 	}
 	return v
+}
+-- expected/cmd/application/dispatch/run_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	"example.com/structural/internal/management"
+)
+
+type testRunDispatcher struct {
+	called bool
+	arg0   management.Context
+}
+
+func (receiver *testRunDispatcher) Root(arg0 management.Context) {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+}
+
+func TestRun_Execute(t *testing.T) {
+
+	receiver := &testRunDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"run"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["run"]().(*Run)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.context) {
+		t.Errorf("action argument context = %#v, parsed value = %#v", receiver.arg0, cmd.context)
+	}
+
+}
+
+func TestRun_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"run"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestRun_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"run"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application" || missing.Method != "Root" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
 }
 -- expected/cmd/application/dispatch/save.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
@@ -4207,6 +5648,91 @@ func (c *RootCmd) NewSave() *Save {
 		}
 	}
 	return v
+}
+-- expected/cmd/application/dispatch/save_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"io"
+	"reflect"
+	"testing"
+)
+
+type testSaveDispatcher struct {
+	called bool
+	arg0   io.Writer
+}
+
+func (receiver *testSaveDispatcher) Save(arg0 io.Writer) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+	var result error
+	return result
+}
+
+func TestSave_Execute(t *testing.T) {
+
+	receiver := &testSaveDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"save", "-"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["save"]().(*Save)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.out) {
+		t.Errorf("action argument out = %#v, parsed value = %#v", receiver.arg0, cmd.out)
+	}
+
+}
+
+func TestSave_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"save"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestSave_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"save", "-"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application save" || missing.Method != "Save" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
 }
 -- expected/cmd/application/dispatch/session.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
@@ -4642,6 +6168,93 @@ func (c *Session) NewSessionList() *SessionList {
 	}
 	return v
 }
+-- expected/cmd/application/dispatch/session_list_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+)
+
+type testSessionListDispatcher struct {
+	called bool
+	arg0   bool
+}
+
+func (receiver *testSessionListDispatcher) SessionList(arg0 bool) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+	var result error
+	return result
+}
+
+func TestSessionList_Execute(t *testing.T) {
+	t.Skip("provider, initializer or guard dependencies require an application fixture")
+	receiver := &testSessionListDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"session", "list", "--all"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["session"]().(*Session).SubCommands["list"]().(*SessionList)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.all) {
+		t.Errorf("action argument all = %#v, parsed value = %#v", receiver.arg0, cmd.all)
+	}
+	if !reflect.DeepEqual(receiver.arg0, bool(true)) {
+		t.Errorf("parsed all = %#v, expected %#v", receiver.arg0, bool(true))
+	}
+
+}
+
+func TestSessionList_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"session", "list"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestSessionList_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"session", "list", "--all"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application session list" || missing.Method != "SessionList" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
 -- expected/cmd/application/dispatch/session_switch.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
 
@@ -4852,6 +6465,136 @@ func (c *Session) NewSessionSwitch() *SessionSwitch {
 	}
 	return v
 }
+-- expected/cmd/application/dispatch/session_switch_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	"example.com/structural/internal/management"
+)
+
+type testSessionSwitchDispatcher struct {
+	called bool
+	arg0   management.Name
+}
+
+func (receiver *testSessionSwitchDispatcher) SessionSwitch(arg0 management.Name) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+	var result error
+	return result
+}
+
+func TestSessionSwitch_Execute(t *testing.T) {
+	t.Skip("a positional custom value needs an application-provided test input")
+	receiver := &testSessionSwitchDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"session", "switch"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["session"]().(*Session).SubCommands["switch"]().(*SessionSwitch)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.name) {
+		t.Errorf("action argument name = %#v, parsed value = %#v", receiver.arg0, cmd.name)
+	}
+
+}
+
+func TestSessionSwitch_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"session", "switch"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestSessionSwitch_MissingDispatcher(t *testing.T) {
+	t.Skip("a positional custom value needs an application-provided test input")
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"session", "switch"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application session switch" || missing.Method != "SessionSwitch" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
+-- expected/cmd/application/dispatch/session_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"testing"
+)
+
+func TestSession_Execute(t *testing.T) {
+	t.Skip("provider, initializer or guard dependencies require an application fixture")
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"session"}
+
+	args = append(args, "unknown-command")
+	if err := root.Execute(args); err == nil {
+		t.Fatal("expected an unknown-command error")
+	}
+
+}
+
+func TestSession_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"session"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
 -- expected/cmd/application/dispatch/shell.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
 
@@ -5039,6 +6782,82 @@ func (c *RootCmd) NewShell() *Shell {
 		}
 	}
 	return v
+}
+-- expected/cmd/application/dispatch/shell_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"testing"
+)
+
+type testShellDispatcher struct {
+	called bool
+}
+
+func (receiver *testShellDispatcher) Shell() error {
+	receiver.called = true
+
+	var result error
+	return result
+}
+
+func TestShell_Execute(t *testing.T) {
+
+	receiver := &testShellDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"shell"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+
+}
+
+func TestShell_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"shell"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestShell_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"shell"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application shell" || missing.Method != "Shell" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
 }
 -- expected/cmd/application/dispatch/write.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
@@ -5332,6 +7151,99 @@ func (c *RootCmd) NewWrite() *Write {
 	}
 	return v
 }
+-- expected/cmd/application/dispatch/write_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"io"
+	"reflect"
+	"testing"
+
+	"example.com/structural/internal/management"
+)
+
+type testWriteDispatcher struct {
+	called bool
+	arg0   *management.Resource
+	arg1   io.WriteCloser
+}
+
+func (receiver *testWriteDispatcher) Write(arg0 *management.Resource, arg1 io.WriteCloser) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+	receiver.arg1 = arg1
+
+	var result error
+	return result
+}
+
+func TestWrite_Execute(t *testing.T) {
+	t.Skip("provider dependencies require an application fixture")
+	receiver := &testWriteDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"write", "--out", "-"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["write"]().(*Write)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.resource) {
+		t.Errorf("action argument resource = %#v, parsed value = %#v", receiver.arg0, cmd.resource)
+	}
+
+	if !reflect.DeepEqual(receiver.arg1, cmd.out) {
+		t.Errorf("action argument out = %#v, parsed value = %#v", receiver.arg1, cmd.out)
+	}
+
+}
+
+func TestWrite_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"write"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestWrite_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"write", "--out", "-"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "application write" || missing.Method != "Write" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
 -- expected/cmd/application/dispatcher.go --
 // Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
 
@@ -5339,6 +7251,7 @@ package main
 
 import (
 	"io"
+	"time"
 
 	"example.com/structural/internal/cli"
 	"example.com/structural/internal/management"
@@ -5352,6 +7265,10 @@ func (defaultDispatcher) Root(arg0 management.Context) {
 	cli.Root(arg0)
 }
 
+func (defaultDispatcher) Arguments(arg0 bool, arg1 int, arg2 time.Duration, arg3 *string, arg4 []string, arg5 string) {
+	cli.Arguments(arg0, arg1, arg2, arg3, arg4, arg5)
+}
+
 func (defaultDispatcher) Context(arg0 management.Context) {
 	cli.Context(arg0)
 }
@@ -5360,7 +7277,7 @@ func (defaultDispatcher) ContextShow(arg0 management.Context) {
 	cli.ShowContext(arg0)
 }
 
-func (defaultDispatcher) Count(arg0 management.Count) (management.Count, error) {
+func (defaultDispatcher) Count(arg0 management.Count) management.Count {
 	return cli.Count(arg0)
 }
 
@@ -5376,15 +7293,15 @@ func (defaultDispatcher) HistoryScreen() {
 	cli.History()
 }
 
-func (defaultDispatcher) Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+func (defaultDispatcher) Inspect() struct{ Name management.Name } {
 	return cli.Inspect()
 }
 
-func (defaultDispatcher) Pair() (management.Name, errors.Name, error) {
-	return cli.Pair()
+func (defaultDispatcher) Pair(arg0 errors.Name) management.Name {
+	return cli.Pair(arg0)
 }
 
-func (defaultDispatcher) Read(arg0 io.ReadCloser) (string, error) {
+func (defaultDispatcher) Read(arg0 io.ReadCloser) error {
 	return cli.Read(arg0)
 }
 
@@ -5512,7 +7429,8 @@ Usage: application <subcommand>
 Application management.
 
 Subcommands:
-{{ $maxSize := 7 }}{{ if .Recursive }}{{ $maxSize = 14 }}{{ end }}
+{{ $maxSize := 9 }}{{ if .Recursive }}{{ $maxSize = 14 }}{{ end }}
+    {{formatHelpRow $maxSize "arguments" "Parse ordinary Go values."}}
     {{formatHelpRow $maxSize "context" "Context commands."}}
 {{- if .Recursive}}
     {{formatHelpRow $maxSize "context show" "Show inherited context."}}
@@ -5538,6 +7456,23 @@ Subcommands:
     {{formatHelpRow $maxSize "write" "Write using an owned or borrowed stream."}}
     {{formatHelpRow $maxSize "help" "Print this help message"}}
     {{formatHelpRow $maxSize "usage" "Print this usage message"}}
+-- expected/cmd/application/templates/arguments_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application arguments [flags...] <name>
+
+Parse ordinary Go values.
+
+
+Flags:
+    {{formatFlagRow 23 0 "--verbose" "" "Enable verbose output."}}
+    {{formatFlagRow 23 0 "--count int" "" "Number of items."}}
+    {{formatFlagRow 23 0 "--delay time.Duration" "" "Delay duration."}}
+    {{formatFlagRow 23 0 "--label *string" "" "Optional label pointer."}}
+    {{formatFlagRow 23 0 "--item []string" "" "Repeated items."}}
+    {{formatFlagRow 23 0 "-h, --help" "" "Print this help message"}}
+
+Positional Arguments:
+    {{formatHelpRow 6 "<name>" "Positional name."}}
 -- expected/cmd/application/templates/context_usage.txt --
 {{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
 Usage: application context <subcommand>
@@ -5611,13 +7546,14 @@ Flags:
     {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
 -- expected/cmd/application/templates/pair_usage.txt --
 {{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
-Usage: application pair
+Usage: application pair [flags...]
 
 Preserve types with colliding package names.
 
 
 Flags:
-    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+    {{formatFlagRow 21 0 "--value errors.Name" "" "Shared named value."}}
+    {{formatFlagRow 21 0 "-h, --help" "" "Print this help message"}}
 -- expected/cmd/application/templates/read_usage.txt --
 {{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
 Usage: application read [flags...]
@@ -5993,4 +7929,2739 @@ func (e *ErrExitCode) Error() string {
 
 func (e *ErrExitCode) Unwrap() error {
 	return e.Err
+}
+-- expected/cmd/support/dispatch/flag_helpers.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"example.com/structural/cmd"
+)
+
+func newUsageError(path string, kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return &cmd.UsageError{CommandPath: path, Flag: flag, Kind: kind, Err: cause, Message: fmt.Sprintf(format, args...)}
+}
+
+// parseGoFlags retains flag.FlagSet's grammar and value implementations while
+// classifying failures at their source, before human-readable messages exist.
+func parseGoFlags(fs *flag.FlagSet, args []string, path string) ([]string, bool, error) {
+	for len(args) > 0 {
+		arg := args[0]
+		if len(arg) < 2 || arg[0] != '-' {
+			return args, false, nil
+		}
+		if arg == "--" {
+			return args[1:], true, nil
+		}
+		name := arg[1:]
+		if name[0] == '-' {
+			name = name[1:]
+		}
+		if name == "" || name[0] == '-' || name[0] == '=' {
+			return nil, false, newUsageError(path, cmd.UsageInvalidArguments, "", nil, "bad flag syntax: %s", arg)
+		}
+		args = args[1:]
+		value, hasValue := "", false
+		if index := strings.IndexByte(name, '='); index >= 0 {
+			name, value, hasValue = name[:index], name[index+1:], true
+		}
+		f := fs.Lookup(name)
+		if f == nil {
+			if name == "help" || name == "h" {
+				fs.Usage()
+				return nil, false, flag.ErrHelp
+			}
+			return nil, false, newUsageError(path, cmd.UsageUnknownFlag, name, nil, "flag provided but not defined: -%s", name)
+		}
+		boolean, isBoolean := f.Value.(interface{ IsBoolFlag() bool })
+		isBoolean = isBoolean && boolean.IsBoolFlag()
+		if isBoolean && !hasValue {
+			value = "true"
+		} else if !hasValue {
+			if len(args) == 0 {
+				return nil, false, newUsageError(path, cmd.UsageMissingFlagValue, name, nil, "flag needs an argument: -%s", name)
+			}
+			value, args = args[0], args[1:]
+		}
+		if err := fs.Set(name, value); err != nil {
+			if custom, ok := f.Value.(*goFlagCustomValue); ok && custom.rawError {
+				return nil, false, err
+			}
+			if isBoolean {
+				if !hasValue {
+					return nil, false, newUsageError(path, cmd.UsageInvalidValue, name, err, "invalid boolean flag %s: %v", name, err)
+				}
+				return nil, false, newUsageError(path, cmd.UsageInvalidValue, name, err, "invalid boolean value %q for -%s: %v", value, name, err)
+			}
+			return nil, false, newUsageError(path, cmd.UsageInvalidValue, name, err, "invalid value %q for flag -%s: %v", value, name, err)
+		}
+	}
+	return nil, false, nil
+}
+
+type StringSlice []string
+
+func (s *StringSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("[%s]", strings.Join(*s, ", "))
+}
+
+func (s *StringSlice) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+type IntSlice []int
+
+func (s *IntSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *IntSlice) Set(value string) error {
+	i, err := strconv.Atoi(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, i)
+	return nil
+}
+
+type Int64Slice []int64
+
+func (s *Int64Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Int64Slice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, i)
+	return nil
+}
+
+type Int32Slice []int32
+
+func (s *Int32Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Int32Slice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 32)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, int32(i))
+	return nil
+}
+
+type Int16Slice []int16
+
+func (s *Int16Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Int16Slice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 16)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, int16(i))
+	return nil
+}
+
+type Int8Slice []int8
+
+func (s *Int8Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Int8Slice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 8)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, int8(i))
+	return nil
+}
+
+type UintSlice []uint
+
+func (s *UintSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *UintSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, strconv.IntSize) // uint can be 32 or 64 bit, but 64 covers both
+	if err != nil {
+		return err
+	}
+	*s = append(*s, uint(i))
+	return nil
+}
+
+type Uint64Slice []uint64
+
+func (s *Uint64Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Uint64Slice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, i)
+	return nil
+}
+
+type Uint32Slice []uint32
+
+func (s *Uint32Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Uint32Slice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, uint32(i))
+	return nil
+}
+
+type Uint16Slice []uint16
+
+func (s *Uint16Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Uint16Slice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, uint16(i))
+	return nil
+}
+
+type Uint8Slice []uint8
+
+func (s *Uint8Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Uint8Slice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 8)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, uint8(i))
+	return nil
+}
+
+type Float64Slice []float64
+
+func (s *Float64Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Float64Slice) Set(value string) error {
+	f, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, f)
+	return nil
+}
+
+type Float32Slice []float32
+
+func (s *Float32Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Float32Slice) Set(value string) error {
+	f, err := strconv.ParseFloat(value, 32)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, float32(f))
+	return nil
+}
+
+type BoolSlice []bool
+
+func (s *BoolSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *BoolSlice) Set(value string) error {
+	b, err := strconv.ParseBool(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, b)
+	return nil
+}
+
+func (s *BoolSlice) IsBoolFlag() bool {
+	return true
+}
+
+type DurationSlice []time.Duration
+
+func (s *DurationSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *DurationSlice) Set(value string) error {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, d)
+	return nil
+}
+
+type StringPointerSlice []*string
+
+func (s *StringPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, *p)
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *StringPointerSlice) Set(value string) error {
+	val := value
+	*s = append(*s, &val)
+	return nil
+}
+
+type IntPointerSlice []*int
+
+func (s *IntPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *IntPointerSlice) Set(value string) error {
+	i, err := strconv.Atoi(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &i)
+	return nil
+}
+
+type Int64PointerSlice []*int64
+
+func (s *Int64PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Int64PointerSlice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &i)
+	return nil
+}
+
+type Int32PointerSlice []*int32
+
+func (s *Int32PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Int32PointerSlice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 32)
+	if err != nil {
+		return err
+	}
+	v := int32(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Int16PointerSlice []*int16
+
+func (s *Int16PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Int16PointerSlice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 16)
+	if err != nil {
+		return err
+	}
+	v := int16(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Int8PointerSlice []*int8
+
+func (s *Int8PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Int8PointerSlice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 8)
+	if err != nil {
+		return err
+	}
+	v := int8(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type UintPointerSlice []*uint
+
+func (s *UintPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *UintPointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, strconv.IntSize)
+	if err != nil {
+		return err
+	}
+	v := uint(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Uint64PointerSlice []*uint64
+
+func (s *Uint64PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Uint64PointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &i)
+	return nil
+}
+
+type Uint32PointerSlice []*uint32
+
+func (s *Uint32PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Uint32PointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return err
+	}
+	v := uint32(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Uint16PointerSlice []*uint16
+
+func (s *Uint16PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Uint16PointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
+		return err
+	}
+	v := uint16(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Uint8PointerSlice []*uint8
+
+func (s *Uint8PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Uint8PointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 8)
+	if err != nil {
+		return err
+	}
+	v := uint8(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Float64PointerSlice []*float64
+
+func (s *Float64PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%v", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Float64PointerSlice) Set(value string) error {
+	f, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &f)
+	return nil
+}
+
+type Float32PointerSlice []*float32
+
+func (s *Float32PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%v", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Float32PointerSlice) Set(value string) error {
+	f, err := strconv.ParseFloat(value, 32)
+	if err != nil {
+		return err
+	}
+	v := float32(f)
+	*s = append(*s, &v)
+	return nil
+}
+
+type BoolPointerSlice []*bool
+
+func (s *BoolPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%v", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *BoolPointerSlice) Set(value string) error {
+	b, err := strconv.ParseBool(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &b)
+	return nil
+}
+
+func (s *BoolPointerSlice) IsBoolFlag() bool {
+	return true
+}
+
+type DurationPointerSlice []*time.Duration
+
+func (s *DurationPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%v", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *DurationPointerSlice) Set(value string) error {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &d)
+	return nil
+}
+
+type goFlagCustomValue struct {
+	set      func(string) error
+	rawError bool
+}
+
+func (v *goFlagCustomValue) Set(s string) error {
+	return v.set(s)
+}
+
+func (v *goFlagCustomValue) String() string {
+	return ""
+}
+
+type goFlagBoolCustomValue struct {
+	set func(string) error
+}
+
+func (v *goFlagBoolCustomValue) Set(s string) error {
+	return v.set(s)
+}
+
+func (v *goFlagBoolCustomValue) String() string {
+	return ""
+}
+
+func (v *goFlagBoolCustomValue) IsBoolFlag() bool {
+	return true
+}
+
+func goFlagCustom(set func(string) error, isBool bool) flag.Value {
+	if isBool {
+		return &goFlagBoolCustomValue{set: set}
+	}
+	return &goFlagCustomValue{set: set}
+}
+
+func goFlagIO(set func(string) error) flag.Value {
+	return &goFlagCustomValue{set: set, rawError: true}
+}
+-- expected/cmd/support/dispatch/named.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	errors_2 "example.com/structural/internal/operations"
+)
+
+var _ Cmd = (*Named)(nil)
+
+type Named struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	name        errors_2.Name
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataNamed struct {
+	*Named
+	Recursive bool
+}
+
+func (c *Named) Usage() {
+	err := executeUsage(c.outputStderr(), "named_usage.txt", UsageDataNamed{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Named) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Named) commandPath() string { return "support named" }
+
+func (c *Named) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "named_usage.txt", UsageDataNamed{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Named) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) < 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
+	}
+	// Handle positional argument name
+	{
+		argIndex := 0
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			v, err := errors_2.ParseTyped(argVal)
+			if err != nil {
+				return c.usageError(cmd.UsageInvalidValue, "", err, "invalid example.com/structural/internal/operations.Name argument for name at index %d: %s", argIndex, argVal)
+			}
+			c.name = errors_2.Name(v)
+		} else {
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Named(errors_2.Name) error })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "support named", Method: "Named"}
+	}
+
+	if err := errors_2.Initialize(); err != nil {
+		return err
+	}
+
+	actionErr := dispatcher.Named(c.name)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("named failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewNamed() *Named {
+	set := flag.NewFlagSet("named", flag.ContinueOnError)
+	v := &Named{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/support/dispatch/named_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	errors "example.com/structural/internal/operations"
+)
+
+type testNamedDispatcher struct {
+	called bool
+	arg0   errors.Name
+}
+
+func (receiver *testNamedDispatcher) Named(arg0 errors.Name) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+
+	var result error
+	return result
+}
+
+func TestNamed_Execute(t *testing.T) {
+	t.Skip("a positional custom value needs an application-provided test input")
+	receiver := &testNamedDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--label", "test", "named"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["named"]().(*Named)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.name) {
+		t.Errorf("action argument name = %#v, parsed value = %#v", receiver.arg0, cmd.name)
+	}
+
+}
+
+func TestNamed_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"named"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestNamed_MissingDispatcher(t *testing.T) {
+	t.Skip("a positional custom value needs an application-provided test input")
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"--label", "test", "named"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "support named" || missing.Method != "Named" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
+-- expected/cmd/support/dispatch/nested.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	errors_2 "example.com/structural/internal/operations"
+)
+
+var _ Cmd = (*Nested)(nil)
+
+type Nested struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	name        string
+	resource    string
+	label       string
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataNested struct {
+	*Nested
+	Recursive bool
+}
+
+func (c *Nested) Usage() {
+	err := executeUsage(c.outputStderr(), "nested_usage.txt", UsageDataNested{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Nested) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Nested) commandPath() string { return "support nested" }
+
+func (c *Nested) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "nested_usage.txt", UsageDataNested{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Nested) Execute(args []string) (err error) {
+	var cleanups []func() error
+	defer func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cerr := cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+	}()
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+
+			case "label":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				c.label = value
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) < 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
+	}
+	// Handle positional argument name
+	{
+		argIndex := 0
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			v, err := errors_2.ParseName(argVal)
+			if err != nil {
+				return c.usageError(cmd.UsageInvalidValue, "", err, "invalid string argument for name at index %d: %s", argIndex, argVal)
+			}
+			c.name = v
+		} else {
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Nested(string, string, string) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "support nested", Method: "Nested"}
+	}
+
+	if err := errors_2.Initialize(); err != nil {
+		return err
+	}
+	{
+		v, err := errors_2.OpenResource()
+		if err != nil {
+			return fmt.Errorf("failed to generate resource: %w", err)
+		}
+		c.resource = v
+		if closer, ok := interface{}(v).(io.Closer); ok {
+			c.registerCleanup(closer.Close)
+		}
+	}
+
+	actionErr := dispatcher.Nested(c.name, c.resource, c.label)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("nested failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewNested() *Nested {
+	set := flag.NewFlagSet("nested", flag.ContinueOnError)
+	v := &Nested{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+
+	set.StringVar(&v.label, "label", errors_2.DefaultLabel(), "Local default expression.")
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/support/dispatch/nested_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+)
+
+type testNestedDispatcher struct {
+	called bool
+	arg0   string
+	arg1   string
+	arg2   string
+}
+
+func (receiver *testNestedDispatcher) Nested(arg0 string, arg1 string, arg2 string) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+	receiver.arg1 = arg1
+	receiver.arg2 = arg2
+
+	var result error
+	return result
+}
+
+func TestNested_Execute(t *testing.T) {
+	t.Skip("a positional custom value needs an application-provided test input")
+	receiver := &testNestedDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--label", "test", "nested", "--label", "test"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["nested"]().(*Nested)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.name) {
+		t.Errorf("action argument name = %#v, parsed value = %#v", receiver.arg0, cmd.name)
+	}
+
+	if !reflect.DeepEqual(receiver.arg1, cmd.resource) {
+		t.Errorf("action argument resource = %#v, parsed value = %#v", receiver.arg1, cmd.resource)
+	}
+
+	if !reflect.DeepEqual(receiver.arg2, cmd.label) {
+		t.Errorf("action argument label = %#v, parsed value = %#v", receiver.arg2, cmd.label)
+	}
+
+}
+
+func TestNested_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"nested"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestNested_MissingDispatcher(t *testing.T) {
+	t.Skip("a positional custom value needs an application-provided test input")
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"--label", "test", "nested", "--label", "test"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "support nested" || missing.Method != "Nested" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
+-- expected/cmd/support/dispatch/remote.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	errors_2 "example.com/structural/internal/operations"
+	alt "example.com/structural/internal/supportvalues"
+)
+
+var _ Cmd = (*Remote)(nil)
+
+type Remote struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	name        alt.Name
+	resource    string
+	label       string
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataRemote struct {
+	*Remote
+	Recursive bool
+}
+
+func (c *Remote) Usage() {
+	err := executeUsage(c.outputStderr(), "remote_usage.txt", UsageDataRemote{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Remote) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Remote) commandPath() string { return "support remote" }
+
+func (c *Remote) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "remote_usage.txt", UsageDataRemote{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Remote) Execute(args []string) (err error) {
+	var cleanups []func() error
+	defer func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cerr := cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+	}()
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+
+			case "label":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				c.label = value
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) < 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
+	}
+	// Handle positional argument name
+	{
+		argIndex := 0
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			v, err := alt.ParseName(argVal)
+			if err != nil {
+				return c.usageError(cmd.UsageInvalidValue, "", err, "invalid example.com/structural/internal/supportvalues.Name argument for name at index %d: %s", argIndex, argVal)
+			}
+			c.name = alt.Name(v)
+		} else {
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Remote(alt.Name, string, string) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "support remote", Method: "Remote"}
+	}
+
+	if err := errors_2.Initialize(); err != nil {
+		return err
+	}
+	if err := alt.Initialize(); err != nil {
+		return err
+	}
+	{
+		v, err := alt.OpenResource()
+		if err != nil {
+			return fmt.Errorf("failed to generate resource: %w", err)
+		}
+		c.resource = v
+		if closer, ok := interface{}(v).(io.Closer); ok {
+			c.registerCleanup(closer.Close)
+		}
+	}
+
+	actionErr := dispatcher.Remote(c.name, c.resource, c.label)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("remote failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewRemote() *Remote {
+	set := flag.NewFlagSet("remote", flag.ContinueOnError)
+	v := &Remote{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+
+	set.StringVar(&v.label, "label", alt.DefaultLabel(), "Remote default.")
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/support/dispatch/remote_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+
+	alt "example.com/structural/internal/supportvalues"
+)
+
+type testRemoteDispatcher struct {
+	called bool
+	arg0   alt.Name
+	arg1   string
+	arg2   string
+}
+
+func (receiver *testRemoteDispatcher) Remote(arg0 alt.Name, arg1 string, arg2 string) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+	receiver.arg1 = arg1
+	receiver.arg2 = arg2
+
+	var result error
+	return result
+}
+
+func TestRemote_Execute(t *testing.T) {
+	t.Skip("a positional custom value needs an application-provided test input")
+	receiver := &testRemoteDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--label", "test", "remote", "--label", "test"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root.Commands["remote"]().(*Remote)
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.name) {
+		t.Errorf("action argument name = %#v, parsed value = %#v", receiver.arg0, cmd.name)
+	}
+
+	if !reflect.DeepEqual(receiver.arg1, cmd.resource) {
+		t.Errorf("action argument resource = %#v, parsed value = %#v", receiver.arg1, cmd.resource)
+	}
+
+	if !reflect.DeepEqual(receiver.arg2, cmd.label) {
+		t.Errorf("action argument label = %#v, parsed value = %#v", receiver.arg2, cmd.label)
+	}
+
+}
+
+func TestRemote_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{"remote"}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestRemote_MissingDispatcher(t *testing.T) {
+	t.Skip("a positional custom value needs an application-provided test input")
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"--label", "test", "remote", "--label", "test"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "support remote" || missing.Method != "Remote" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
+-- expected/cmd/support/dispatch/root.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+
+	"example.com/structural/cmd"
+	"example.com/structural/cmd/support/templates"
+	errors_2 "example.com/structural/internal/operations"
+)
+
+type Cmd interface {
+	Execute(args []string) error
+	Usage()
+}
+
+type InternalCommand struct {
+	Exec      func(args []string) error
+	UsageFunc func()
+}
+
+func (c *InternalCommand) Execute(args []string) error {
+	return c.Exec(args)
+}
+
+func (c *InternalCommand) Usage() {
+	c.UsageFunc()
+}
+
+func NewLazyCommand(f func() Cmd) func() Cmd {
+	var once sync.Once
+	var cmd Cmd
+	return func() Cmd {
+		once.Do(func() {
+			cmd = f()
+		})
+		return cmd
+	}
+}
+
+type UserError struct {
+	Err error
+	Msg string
+}
+
+func (e *UserError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("%s: %v", e.Msg, e.Err)
+	}
+	return e.Msg
+}
+
+func NewUserError(err error, msg string) *UserError {
+	return &UserError{Err: err, Msg: msg}
+}
+
+func executeUsage(out io.Writer, templateName string, data any) error {
+	return templates.GetTemplates().ExecuteTemplate(out, templateName, data)
+}
+
+// ErrDispatcherMethodNotImplemented means the selected action was declined
+// before providers, guards, or generated resource acquisition. Custom parsers
+// must be side-effect free if the caller intends to replay argv externally.
+type ErrDispatcherMethodNotImplemented struct{ Command, Method string }
+
+func (e *ErrDispatcherMethodNotImplemented) Error() string {
+	return fmt.Sprintf("command %s requires dispatcher method %s", e.Command, e.Method)
+}
+
+type RootCmd struct {
+	dispatcher interface{}
+	*flag.FlagSet
+	Commands map[string]func() Cmd
+	Version  string
+	Commit   string
+	Date     string
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	name     string
+	resource string
+	label    string
+
+	cleanups  []func() error
+	cleanupMu sync.Mutex
+	resets    []func()
+}
+
+func (c *RootCmd) registerCleanup(fn func() error) {
+	c.cleanupMu.Lock()
+	defer c.cleanupMu.Unlock()
+	c.cleanups = append(c.cleanups, fn)
+}
+
+func (c *RootCmd) registerReset(fn func()) {
+	c.cleanupMu.Lock()
+	defer c.cleanupMu.Unlock()
+	c.resets = append(c.resets, fn)
+}
+
+func (c *RootCmd) outputStdout() io.Writer {
+	if c != nil && c.Stdout != nil {
+		return c.Stdout
+	}
+	return os.Stdout
+}
+
+func (c *RootCmd) outputStderr() io.Writer {
+	if c != nil && c.Stderr != nil {
+		return c.Stderr
+	}
+	return os.Stderr
+}
+
+func (c *RootCmd) inputStdin() io.Reader {
+	if c != nil && c.Stdin != nil {
+		return c.Stdin
+	}
+	return os.Stdin
+}
+
+type CommandIO struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+type RootOptions struct {
+	// Dispatcher may be nil for help or a partial structural action receiver.
+	Dispatcher interface{}
+	IO         CommandIO
+}
+
+func (c *RootCmd) Usage() {
+	err := executeUsage(c.outputStderr(), "support_usage.txt", UsageDataRootCmd{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *RootCmd) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *RootCmd) commandPath() string { return "support" }
+
+func (c *RootCmd) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "support_usage.txt", UsageDataRootCmd{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+type UsageDataRootCmd struct {
+	*RootCmd
+	Recursive bool
+}
+
+// NewRoot retains the default no-options constructor contract. Call
+// NewRootWithOptions when supplying invocation streams or options.
+func NewRoot(name, version, commit, date string) (*RootCmd, error) {
+	return NewRootWithOptions(name, version, commit, date, RootOptions{})
+}
+
+func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*RootCmd, error) {
+	c := &RootCmd{
+		dispatcher: opts.Dispatcher,
+		FlagSet:    flag.NewFlagSet(name, flag.ExitOnError),
+		Commands:   make(map[string]func() Cmd),
+		Version:    version,
+		Commit:     commit,
+		Date:       date,
+		Stdin:      opts.IO.Stdin,
+		Stdout:     opts.IO.Stdout,
+		Stderr:     opts.IO.Stderr,
+	}
+	c.FlagSet.SetOutput(c.outputStderr())
+	c.FlagSet.Usage = c.Usage
+
+	c.Func("name", "Name to convert.", func(s string) error {
+		parsed, err := errors_2.ParseName(s)
+		if err != nil {
+			return err
+		}
+		c.name = parsed
+		return nil
+	})
+
+	c.StringVar(&c.label, "label", errors_2.DefaultLabel(), "Local default expression.")
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewNamed() })
+		c.Commands["named"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewNested() })
+		c.Commands["nested"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewRemote() })
+		c.Commands["remote"] = subCmd
+
+	}
+	c.Commands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := c.Commands[target[0]]; ok && target[0] != "help" && target[0] != "usage" && target[0] != "version" {
+						nextArgs := append([]string{"help"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					c.Usage()
+					return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					c.UsageRecursive()
+					return nil
+				}
+				c.Usage()
+				return nil
+			},
+			UsageFunc: c.Usage,
+		}
+	}
+	c.Commands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := c.Commands[target[0]]; ok && target[0] != "help" && target[0] != "usage" && target[0] != "version" {
+						nextArgs := append([]string{"usage"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					c.Usage()
+					return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					c.UsageRecursive()
+					return nil
+				}
+				c.Usage()
+				return nil
+			},
+			UsageFunc: c.Usage,
+		}
+	}
+	c.Commands["version"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				fmt.Fprintf(c.outputStdout(), "Version: %s\nCommit: %s\nDate: %s\n", c.Version, c.Commit, c.Date)
+				return nil
+			},
+			UsageFunc: func() {
+				fmt.Fprintf(c.outputStderr(), "Usage: %s version\n", os.Args[0])
+			},
+		}
+	}
+	return c, nil
+}
+
+func (c *RootCmd) Execute(args []string) (err error) {
+	defer func() {
+		c.cleanupMu.Lock()
+		defer c.cleanupMu.Unlock()
+		for i := len(c.cleanups) - 1; i >= 0; i-- {
+			if cerr := c.cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+		c.cleanups = nil
+		for _, reset := range c.resets {
+			reset()
+		}
+		c.resets = nil
+	}()
+	var cleanups []func() error
+	defer func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cerr := cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+	}()
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+
+			case "name":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				v, err := errors_2.ParseName(value)
+				if err != nil {
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid string value for flag %s: %s", name, value)
+				}
+				c.name = v
+
+			case "label":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				c.label = value
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage" || remainingArgs[0] == "version")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.Commands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+		c.Usage()
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.dispatcher.(interface {
+		Root(string, string, string) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "support", Method: "Root"}
+	}
+	if err := errors_2.Initialize(); err != nil {
+		return err
+	}
+	{
+		v, err := errors_2.OpenResource()
+		if err != nil {
+			return fmt.Errorf("failed to generate resource: %w", err)
+		}
+		c.resource = v
+		if closer, ok := interface{}(v).(io.Closer); ok {
+			c.registerCleanup(closer.Close)
+		}
+	}
+
+	actionErr := dispatcher.Root(c.name, c.resource, c.label)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("support failed: %w", actionErr)
+	}
+
+	return nil
+}
+-- expected/cmd/support/dispatch/root_test.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"reflect"
+	"testing"
+)
+
+type testRootDispatcher struct {
+	called bool
+	arg0   string
+	arg1   string
+	arg2   string
+}
+
+func (receiver *testRootDispatcher) Root(arg0 string, arg1 string, arg2 string) error {
+	receiver.called = true
+	receiver.arg0 = arg0
+	receiver.arg1 = arg1
+	receiver.arg2 = arg2
+
+	var result error
+	return result
+}
+
+func TestRoot_Execute(t *testing.T) {
+	t.Skip("provider dependencies require an application fixture")
+	receiver := &testRootDispatcher{}
+	root, err := NewRootWithOptions("test", "", "", "", RootOptions{
+		Dispatcher: receiver,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--label", "test"}
+
+	if err := root.Execute(args); err != nil {
+		t.Fatal(err)
+	}
+	if !receiver.called {
+		t.Fatal("dispatcher method was not called")
+	}
+	cmd := root
+
+	if !reflect.DeepEqual(receiver.arg0, cmd.name) {
+		t.Errorf("action argument name = %#v, parsed value = %#v", receiver.arg0, cmd.name)
+	}
+
+	if !reflect.DeepEqual(receiver.arg1, cmd.resource) {
+		t.Errorf("action argument resource = %#v, parsed value = %#v", receiver.arg1, cmd.resource)
+	}
+
+	if !reflect.DeepEqual(receiver.arg2, cmd.label) {
+		t.Errorf("action argument label = %#v, parsed value = %#v", receiver.arg2, cmd.label)
+	}
+
+}
+
+func TestRoot_ExecuteHelpAndUnknownFlags(t *testing.T) {
+	cases := [][]string{{"--help"}, {"-h"}}
+	cases = append(cases, []string{"--not-a-real-flag"}, []string{"-?"})
+	for _, args := range cases {
+		// Every case gets independent flag, provider and cleanup state.
+		root, err := NewRoot("test", "", "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := []string{}
+		err = root.Execute(append(path, args...))
+		if args[0] == "--help" || args[0] == "-h" {
+			if err != nil {
+				t.Errorf("%v: %v", args, err)
+			}
+		} else if err == nil {
+			t.Errorf("%v: expected unknown-flag error", args)
+		}
+	}
+}
+
+func TestRoot_MissingDispatcher(t *testing.T) {
+
+	root, err := NewRoot("test", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = root.Execute([]string{"--label", "test"})
+	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
+	if !ok {
+		t.Fatalf("expected missing dispatcher method, got %v", err)
+	}
+	if missing.Command != "support" || missing.Method != "Root" {
+		t.Fatalf("incorrect missing method: %#v", missing)
+	}
+}
+-- expected/cmd/support/dispatcher.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package main
+
+import (
+	errors "example.com/structural/internal/operations"
+	alt "example.com/structural/internal/supportvalues"
+)
+
+// defaultDispatcher forwards standalone commands to their annotated actions.
+type defaultDispatcher struct{}
+
+func (defaultDispatcher) Root(arg0 string, arg1 string, arg2 string) error {
+	return errors.Root(arg0, arg1, arg2)
+}
+
+func (defaultDispatcher) Named(arg0 errors.Name) error {
+	return errors.Named(arg0)
+}
+
+func (defaultDispatcher) Nested(arg0 string, arg1 string, arg2 string) error {
+	return errors.Nested(arg0, arg1, arg2)
+}
+
+func (defaultDispatcher) Remote(arg0 alt.Name, arg1 string, arg2 string) error {
+	return errors.Remote(arg0, arg1, arg2)
+}
+-- expected/cmd/support/main.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package main
+
+//go:generate sh -c "command -v gosubc >/dev/null 2>&1 && gosubc generate || go run github.com/arran4/go-subcommand/cmd/gosubc generate"
+
+import "os"
+
+// Provenance
+var (
+	GeneratorVersion = "(devel)"
+	GeneratedAt      = ""
+	ProjectCommit    = ""
+)
+
+func main() {
+	os.Exit(generatedRun(os.Args[1:], os.Stderr))
+}
+-- expected/cmd/support/process.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"example.com/structural/cmd"
+	dispatch "example.com/structural/cmd/support/dispatch"
+)
+
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
+func generatedRun(args []string, stderr io.Writer) int {
+	return generatedRunWithStreams(args, nil, stderr)
+}
+
+func generatedRunWithStreams(args []string, stdout, stderr io.Writer) int {
+	return generatedRunWithIO(args, nil, stdout, stderr)
+}
+
+func generatedRunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	root, err := dispatch.NewRootWithOptions("support", version, commit, date, dispatch.RootOptions{
+		Dispatcher: defaultDispatcher{},
+		IO: dispatch.CommandIO{
+			Stdin:  stdin,
+			Stdout: stdout,
+			Stderr: stderr,
+		},
+	})
+	if err == nil {
+		err = root.Execute(args)
+	}
+	outErr := stderr
+
+	generatedRenderError(outErr, err)
+	return generatedExitCode(err)
+}
+
+// Explicit statuses take precedence over category defaults and the fallback.
+// All ordinary failures retain the historical status 1.
+func generatedExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exit *cmd.ErrExitCode
+	if errors.As(err, &exit) {
+		return exit.Code
+	}
+	if errors.Is(err, cmd.ErrUsage) {
+		return 1
+	}
+	return 1
+}
+
+func generatedRenderError(stderr io.Writer, err error) {
+	if err == nil {
+		return
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	var exit *cmd.ErrExitCode
+	if errors.As(err, &exit) {
+		if exit.Err == nil {
+			return
+		}
+		err = exit.Err
+	}
+	fmt.Fprintf(stderr, "Error: %v\n", err)
+}
+-- expected/cmd/support/templates/named_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: support [flags...] named <name>
+
+Preserve action-package named types.
+
+
+
+`support` Flags:
+    {{formatFlagRow 16 36 "--label string" "(default: \"errors.DefaultLabel()\")" "Local default expression."}}
+
+`named` Flags:
+    {{formatFlagRow 16 36 "-h, --help" "" "Print this help message"}}
+
+Positional Arguments:
+    {{formatHelpRow 6 "<name>" "Named value."}}
+-- expected/cmd/support/templates/nested_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: support [flags...] nested [flags...] <name>
+
+Same-package nested infrastructure.
+
+
+Flags:
+    {{formatFlagRow 16 36 "--label string" "(default: \"errors.DefaultLabel()\")" "Local default expression."}}
+    {{formatFlagRow 16 36 "-h, --help" "" "Print this help message"}}
+
+Positional Arguments:
+    {{formatHelpRow 6 "<name>" "Name to convert."}}
+-- expected/cmd/support/templates/remote_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: support [flags...] remote [flags...] <name>
+
+Separate-package infrastructure and aliases.
+
+
+Flags:
+    {{formatFlagRow 16 33 "--label string" "(default: \"alt.DefaultLabel()\")" "Remote default."}}
+    {{formatFlagRow 16 33 "-h, --help" "" "Print this help message"}}
+
+Positional Arguments:
+    {{formatHelpRow 6 "<name>" "Named value."}}
+-- expected/cmd/support/templates/support_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: support [flags...] <subcommand>
+
+Same-package command infrastructure.
+
+Subcommands:
+    {{formatHelpRow 6 "named" "Preserve action-package named types."}}
+    {{formatHelpRow 6 "nested" "Same-package nested infrastructure."}}
+    {{formatHelpRow 6 "remote" "Separate-package infrastructure and aliases."}}
+    {{formatHelpRow 6 "help" "Print this help message"}}
+    {{formatHelpRow 6 "usage" "Print this usage message"}}
+
+
+Flags:
+    {{formatFlagRow 16 36 "--name string" "" "Name to convert."}}
+    {{formatFlagRow 16 36 "--label string" "(default: \"errors.DefaultLabel()\")" "Local default expression."}}
+-- expected/cmd/support/templates/templates.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package templates
+
+import (
+	"embed"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"text/template"
+	"unicode/utf8"
+)
+
+// CLITemplatesFS contains all CLI usage templates.
+//
+//go:embed *.txt
+var CLITemplatesFS embed.FS
+
+var (
+	compiledTemplates *template.Template
+	templatesOnce     sync.Once
+)
+
+func getTerminalWidth() int {
+	if w, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && w > 0 {
+		return w
+	}
+	return 80 // fallback
+}
+
+func displayWidth(s string) int {
+	width := 0
+	for i := 0; i < len(s); {
+		if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
+			i += 2
+			for i < len(s) && ((s[i] >= '0' && s[i] <= '9') || s[i] == ';') {
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		width++
+	}
+	return width
+}
+
+func padRight(s string, width int) string {
+	w := displayWidth(s)
+	if w >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-w)
+}
+
+const (
+	leadingIndent            = 4
+	minDescriptionWidth      = 16
+	compactDescriptionIndent = 8
+)
+
+func compactIndentForWidth(width int) int {
+	if width <= compactDescriptionIndent {
+		if width <= leadingIndent {
+			return 0
+		}
+		return width / 4
+	}
+	return compactDescriptionIndent
+}
+
+func wrapText(text string, indent int, width int) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	avail := width - indent
+	if avail < 1 {
+		avail = 1
+	}
+	indentStr := "\n" + strings.Repeat(" ", indent)
+
+	var out strings.Builder
+	lines := strings.Split(text, "\n")
+
+	for i, line := range lines {
+		words := strings.Fields(line)
+		if len(words) == 0 {
+			if i > 0 {
+				out.WriteString("\n")
+			}
+			continue
+		}
+		if i > 0 {
+			out.WriteString(indentStr)
+		}
+
+		currentLen := 0
+		for j, word := range words {
+			wordLen := displayWidth(word)
+			if j > 0 && currentLen+1+wordLen > avail {
+				out.WriteString(indentStr)
+				currentLen = 0
+			} else if j > 0 {
+				out.WriteString(" ")
+				currentLen++
+			}
+			out.WriteString(word)
+			currentLen += wordLen
+		}
+	}
+	return out.String()
+}
+
+func formatCompactPrefix(compactParts []string, width int) string {
+	joined := strings.Join(compactParts, " ")
+	if leadingIndent+displayWidth(joined) <= width {
+		return joined
+	}
+	cIndent := compactIndentForWidth(width)
+	cIndentStr := "\n" + strings.Repeat(" ", cIndent)
+	var out strings.Builder
+	for i, part := range compactParts {
+		lineIndent := leadingIndent
+		if i > 0 {
+			out.WriteString(cIndentStr)
+			lineIndent = cIndent
+		}
+		if lineIndent+displayWidth(part) > width {
+			out.WriteString(wrapText(part, cIndent, width))
+		} else {
+			out.WriteString(part)
+		}
+	}
+	return out.String()
+}
+
+func formatUsageRow(alignedPrefix string, compactParts []string, descStr string, width int) string {
+	descStr = strings.TrimSpace(descStr)
+	if descStr == "" {
+		trimmedAligned := strings.TrimRight(alignedPrefix, " ")
+		if leadingIndent+displayWidth(trimmedAligned) <= width {
+			return trimmedAligned
+		}
+		return formatCompactPrefix(compactParts, width)
+	}
+
+	indent := leadingIndent + displayWidth(alignedPrefix)
+	if width-indent >= minDescriptionWidth {
+		return alignedPrefix + wrapText(descStr, indent, width)
+	}
+
+	cIndent := compactIndentForWidth(width)
+	prefixLine := formatCompactPrefix(compactParts, width)
+	return prefixLine + "\n" + strings.Repeat(" ", cIndent) + wrapText(descStr, cIndent, width)
+}
+
+func formatHelpRow(labelWidth int, label, descStr string, width int) string {
+	alignedPrefix := padRight(label, labelWidth) + " "
+	return formatUsageRow(alignedPrefix, []string{label}, descStr, width)
+}
+
+func formatFlagRow(maxFlag, maxDef int, flagStr, defStr, descStr string, width int) string {
+	var alignedPrefix string
+	if maxDef > 0 {
+		alignedPrefix = padRight(flagStr, maxFlag) + " " + padRight(defStr, maxDef) + " "
+	} else if defStr != "" {
+		alignedPrefix = padRight(flagStr, maxFlag) + " " + defStr + " "
+	} else {
+		alignedPrefix = padRight(flagStr, maxFlag) + " "
+	}
+	compactParts := []string{flagStr}
+	if defStr != "" {
+		compactParts = []string{flagStr, defStr}
+	}
+	return formatUsageRow(alignedPrefix, compactParts, descStr, width)
+}
+
+func wrapFlag(maxFlag, maxDef, width int, flagStr, defStr, descStr string) string {
+	if strings.TrimSpace(descStr) == "" {
+		return ""
+	}
+	indent := leadingIndent + maxFlag + 1
+	if maxDef > 0 {
+		indent += maxDef + 1
+	}
+	if width-indent < minDescriptionWidth {
+		cIndent := compactIndentForWidth(width)
+		return "\n" + strings.Repeat(" ", cIndent) + wrapText(descStr, cIndent, width)
+	}
+	return wrapText(descStr, indent, width)
+}
+
+func GetTemplates() *template.Template {
+	templatesOnce.Do(func() {
+		funcs := template.FuncMap{
+			"formatHelpRow": func(labelWidth int, label, descStr string) string {
+				return formatHelpRow(labelWidth, label, descStr, getTerminalWidth())
+			},
+			"formatFlagRow": func(maxFlag, maxDef int, flagStr, defStr, descStr string) string {
+				return formatFlagRow(maxFlag, maxDef, flagStr, defStr, descStr, getTerminalWidth())
+			},
+			"wrapFlag": func(maxFlag, maxDef int, flagStr, defStr, descStr string) string {
+				return wrapFlag(maxFlag, maxDef, getTerminalWidth(), flagStr, defStr, descStr)
+			},
+		}
+
+		compiledTemplates = template.Must(template.New("").Funcs(funcs).ParseFS(CLITemplatesFS, "*.txt"))
+	})
+	return compiledTemplates
 }

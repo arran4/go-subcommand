@@ -3,16 +3,14 @@
 package dispatch
 
 import (
-	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	"example.com/structural/cmd"
 	"example.com/structural/internal/management"
-	errors_2 "example.com/structural/internal/other"
+	errors "example.com/structural/internal/other"
 )
 
 var _ Cmd = (*Pair)(nil)
@@ -20,6 +18,7 @@ var _ Cmd = (*Pair)(nil)
 type Pair struct {
 	*RootCmd
 	Flags       *flag.FlagSet
+	value       errors.Name
 	SubCommands map[string]func() Cmd
 }
 
@@ -75,6 +74,21 @@ func (c *Pair) Execute(args []string) (err error) {
 			_ = value
 			_ = hasValue
 			switch name {
+
+			case "value":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				v, err := errors.ParseName(value)
+				if err != nil {
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid example.com/structural/internal/other.Name value for flag %s: %s", name, value)
+				}
+				c.value = errors.Name(v)
 			default:
 				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
@@ -88,6 +102,7 @@ func (c *Pair) Execute(args []string) (err error) {
 					return nil
 				}
 				found := false
+
 				if !found {
 					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
@@ -122,31 +137,13 @@ func (c *Pair) Execute(args []string) (err error) {
 		return nil
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Pair() (management.Name, errors_2.Name, error)
+		Pair(errors.Name) management.Name
 	})
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application pair", Method: "Pair"}
 	}
 
-	_, _, actionErr := dispatcher.Pair()
-	if actionErr != nil {
-		var exitCode *cmd.ErrExitCode
-		if errors.As(actionErr, &exitCode) {
-			return actionErr
-		}
-		if errors.Is(actionErr, cmd.ErrPrintHelp) {
-			c.Usage()
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrHelp) {
-			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
-			return nil
-		}
-		if errors.Is(actionErr, cmd.ErrUsage) {
-			return actionErr
-		}
-		return fmt.Errorf("pair failed: %w", actionErr)
-	}
+	dispatcher.Pair(c.value)
 
 	return nil
 }
@@ -159,6 +156,15 @@ func (c *RootCmd) NewPair() *Pair {
 		SubCommands: make(map[string]func() Cmd),
 	}
 	set.SetOutput(v.outputStderr())
+
+	set.Func("value", "Shared named value.", func(s string) error {
+		parsed, err := errors.ParseName(s)
+		if err != nil {
+			return err
+		}
+		v.value = errors.Name(parsed)
+		return nil
+	})
 	set.Usage = v.Usage
 
 	v.SubCommands["help"] = func() Cmd {

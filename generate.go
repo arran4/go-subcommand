@@ -43,8 +43,8 @@ type FileWriter interface {
 	ReadDir(path string, ops ...any) ([]fs.DirEntry, error)
 }
 
-// FileRemover is an optional FileWriter capability used only by migrations
-// which must remove an obsolete generated file.  It is deliberately separate
+// FileRemover is an optional FileWriter capability used by cleanup and migrations
+// which must remove an obsolete generated file. It is deliberately separate
 // from FileWriter so existing user implementations of FileWriter remain source
 // compatible.
 type FileRemover interface {
@@ -337,52 +337,65 @@ func findModuleRoot(path string) (string, error) {
 
 // CleanGeneratedFiles removes generated files in the cmd/ directory and manDir safely.
 func CleanGeneratedFiles(dir string, manDir string) error {
+	return cleanGeneratedFiles(&OSFileWriter{}, dir, manDir)
+}
+
+// cleanGeneratedFiles uses the same broad cmd/man sweep for filesystem and
+// in-memory writers. Cleanup policy is independent of the selected layout.
+func cleanGeneratedFiles(writer FileWriter, dir, manDir string) error {
 	targets := []string{filepath.Join(dir, "cmd")}
 	if manDir != "" {
 		targets = append(targets, manDir)
 	}
-
-	for _, target := range targets {
-		if _, err := os.Stat(target); os.IsNotExist(err) {
-			continue
-		}
-		err := filepath.WalkDir(target, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if !d.IsDir() {
-				content, err := os.ReadFile(path)
-				if err != nil {
-					return nil
-				}
-				owned := isGenerated(content)
-				if filepath.Ext(path) == ".go" {
-					owned = isOwnedGeneratedGo(content)
-				}
-				if owned {
-					if err := os.Remove(path); err != nil {
-						return err
-					}
-				}
-			}
+	var walk func(string, bool) error
+	walk = func(current string, root bool) error {
+		entries, err := writer.ReadDir(current)
+		if os.IsNotExist(err) {
 			return nil
-		})
+		}
 		if err != nil {
 			return err
 		}
-
-		_ = filepath.WalkDir(target, func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return nil
+		for _, entry := range entries {
+			name := filepath.Join(current, entry.Name())
+			if entry.IsDir() {
+				if err := walk(name, false); err != nil {
+					return err
+				}
+				continue
 			}
-			if d.IsDir() && path != target {
-				entries, err := os.ReadDir(path)
-				if err == nil && len(entries) == 0 {
-					_ = os.Remove(path)
+			content, err := writer.ReadFile(name)
+			if err != nil {
+				continue
+			}
+			owned := isGenerated(content)
+			if filepath.Ext(name) == ".go" {
+				owned = isOwnedGeneratedGo(content)
+			}
+			if !owned {
+				continue
+			}
+			remover, ok := writer.(FileRemover)
+			if !ok {
+				return fmt.Errorf("cleanup requires a FileWriter implementing FileRemover")
+			}
+			if err := remover.Remove(name); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+		}
+		if !root {
+			if entries, err := writer.ReadDir(current); err == nil && len(entries) == 0 {
+				if remover, ok := writer.(FileRemover); ok {
+					_ = remover.Remove(current)
 				}
 			}
-			return nil
-		})
+		}
+		return nil
+	}
+	for _, target := range targets {
+		if err := walk(target, true); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -740,10 +753,8 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		if err := generateFile(collector, filepath.Join(dir, "cmd"), "AGENTS.md", "agents.md.gotmpl", cmd, false); err != nil {
 			return err
 		}
-		if !cmd.Separated() {
-			if err := generateFile(collector, cmdOutDir, "root_test.go", "root_test.go.gotmpl", cmd, true); err != nil {
-				return err
-			}
+		if err := generateFile(collector, cmdOutDir, "root_test.go", "root_test.go.gotmpl", cmd, true); err != nil {
+			return err
 		}
 		cmdTemplatesDir := filepath.Join(dir, "cmd", cmd.MainCmdName, "templates")
 		if err := generateFile(collector, cmdTemplatesDir, "templates.go", "templates.go.gotmpl", cmd, true); err != nil {
@@ -781,11 +792,6 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		}
 	}
 
-	for _, cmd := range dataModel.Commands {
-		if err := planDispatcherLayoutMigration(writer, collector, filepath.Join(dir, "cmd", cmd.MainCmdName), cmd.Separated()); err != nil {
-			return err
-		}
-	}
 	if err := planLegacyAgentsMigration(writer, collector, filepath.Join(dir, "cmd", "AGENTS.md"), filepath.Join(dir, "cmd", "agents.md")); err != nil {
 		return err
 	}
@@ -795,7 +801,7 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 	}
 	// Validate and render the entire request before removing owned old output.
 	if clean {
-		if err := CleanGeneratedFiles(dir, manDir); err != nil {
+		if err := cleanGeneratedFiles(writer, dir, manDir); err != nil {
 			return fmt.Errorf("failed to clean generated files: %w", err)
 		}
 	}
@@ -937,10 +943,8 @@ func generateSubCommandFiles(writer FileWriter, cmdOutDir, cmdTemplatesDir, manD
 	if err := generateFile(writer, cmdOutDir, fileName+".go", "cmd.go.gotmpl", subCmd, true); err != nil {
 		return err
 	}
-	if !subCmd.Separated() {
-		if err := generateFile(writer, cmdOutDir, fileName+"_test.go", "cmd_test.go.gotmpl", subCmd, true); err != nil {
-			return err
-		}
+	if err := generateFile(writer, cmdOutDir, fileName+"_test.go", "cmd_test.go.gotmpl", subCmd, true); err != nil {
+		return err
 	}
 	if err := generateFile(writer, cmdTemplatesDir, subCmd.UsageFileName, "usage.txt.gotmpl", subCmd, false); err != nil {
 		return err
@@ -1022,6 +1026,8 @@ func ParseTemplates(fsys fs.FS) (*template.Template, error) {
 		"paramImportsExcept": parameterImportsExcept,
 		"commandImports":     commandImports,
 		"dispatchSignature":  dispatchSignature,
+		"dispatchTest":       dispatchTest,
+		"generatedTestSkip":  generatedTestSkip,
 		"dispatchActionName": dispatchActionName,
 		"dispatchLocalName":  dispatchLocalName,
 		"subCommandImports":  subCommandImports,
@@ -1369,7 +1375,28 @@ func addSharedProviderImports(imports *[]templateImport, sps []*model.SharedProv
 }
 
 func subCommandImports(cmd *model.SubCommand, excludedPath string) fileImports {
+	// The action moves to main, but its package can still own parsers,
+	// providers, initializers, defaults or exact signature types.
+	if cmd.Separated() {
+		excludedPath = ""
+	}
 	imports := parameterImportsExcept(cmd.Parameters, excludedPath)
+	if cmd.ResolvedCLIParser == "plus-minus" {
+		for _, p := range plusMinusAllParameters(cmd) {
+			if !p.Inherited {
+				continue // Local declarations are already covered above.
+			}
+			if p.IsReader() || p.IsWriter() {
+				// Inherited streams use the parent's fields, without spelling
+				// their types; only ReadCloser acquisition calls io.NopCloser.
+				if p.CanonicalBaseType() == "io.ReadCloser" {
+					imports = append(imports, templateImport{Path: "io"})
+				}
+				continue
+			}
+			imports = append(imports, parameterImportsExcept([]*model.FunctionParameter{p}, excludedPath)...)
+		}
+	}
 	if cmd.Separated() {
 		addTypeImportRefs(&imports, "", "", cmd.ActionTypeImports, "")
 	}
@@ -1421,6 +1448,9 @@ func subCommandImports(cmd *model.SubCommand, excludedPath string) fileImports {
 }
 
 func commandImports(cmd *model.Command, excludedPath string) fileImports {
+	if cmd.Separated() {
+		excludedPath = ""
+	}
 	imports := parameterImportsExcept(cmd.Parameters, excludedPath)
 	if cmd.Separated() {
 		addTypeImportRefs(&imports, "", "", cmd.ActionTypeImports, "")
@@ -1716,6 +1746,12 @@ func prepareGeneratedIdentifiers(data interface{}, templateName string) func() {
 		commandRef = &model.FuncRef{ImportPath: value.ImportPath, CommandPackageName: value.CommandPackageName}
 	case *model.SubCommand:
 		params = value.Parameters
+		if value.ResolvedCLIParser == "plus-minus" {
+			params = append(append([]*model.FunctionParameter(nil), params...), value.Command.Parameters...)
+			for _, ancestor := range value.ParentAncestors() {
+				params = append(params, ancestor.Parameters...)
+			}
+		}
 		sharedProviders = value.SharedProviders
 		if value.SubCommandFunctionName != "" {
 			steps = value.EffectiveExecutionSteps()
@@ -2098,4 +2134,20 @@ func generateCLIWithOptions(dir string, manDir string, parserName string, paths 
 		SearchPaths: paths,
 		Recursive:   recursive,
 	}, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, options)
+}
+
+func isOwnedGeneratedGo(data []byte) bool {
+	for _, prefix := range []string{
+		"// Code generated by github.com/arran4/go-subcommand/cmd/gosubc",
+		"// Generated by github.com/arran4/go-subcommand/cmd/gosubc",
+	} {
+		if !bytes.HasPrefix(data, []byte(prefix)) {
+			continue
+		}
+		tail := data[len(prefix):]
+		if len(tail) == 0 || strings.ContainsRune(". \t\r\n([", rune(tail[0])) {
+			return true
+		}
+	}
+	return false
 }

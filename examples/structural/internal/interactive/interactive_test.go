@@ -38,9 +38,9 @@ func (r *fullReceiver) Save(out io.Writer) error {
 func (*fullReceiver) Echo(words ...string) {
 	management.Events = append(management.Events, strings.Join(words, "/"))
 }
-func (*fullReceiver) Count(count management.Count) (management.Count, error) {
+func (*fullReceiver) Count(count management.Count) management.Count {
 	management.Events = append(management.Events, "count")
-	return count, nil
+	return count
 }
 func (*fullReceiver) Root(context management.Context) {
 	if context.Label != "embedded" {
@@ -53,17 +53,17 @@ func (*fullReceiver) ContextShow(context management.Context) {
 	management.Events = append(management.Events, "context:"+context.Label)
 }
 
-func (*fullReceiver) Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+func (*fullReceiver) Inspect() struct{ Name management.Name } {
 	management.Events = append(management.Events, "inspect")
-	return struct{ Name management.Name }{Name: "embedded"}, management.Named{}, nil
+	return struct{ Name management.Name }{Name: "embedded"}
 }
-func (*fullReceiver) Read(in io.ReadCloser) (string, error) {
-	data, err := io.ReadAll(in)
-	return string(data), err
+func (*fullReceiver) Read(in io.ReadCloser) error {
+	_, err := io.ReadAll(in)
+	return err
 }
 func (*fullReceiver) Fail(kind string) error { return fmt.Errorf("receiver action failed") }
 
-func (*fullReceiver) Pair() (management.Name, other.Name, error) { return "one", "two", nil }
+func (*fullReceiver) Pair(value other.Name) management.Name { return management.Name(value) }
 
 type borrowed struct {
 	bytes.Buffer

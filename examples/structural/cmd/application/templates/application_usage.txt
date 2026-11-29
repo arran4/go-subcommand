@@ -4,7 +4,8 @@ Usage: application <subcommand>
 Application management.
 
 Subcommands:
-{{ $maxSize := 7 }}{{ if .Recursive }}{{ $maxSize = 14 }}{{ end }}
+{{ $maxSize := 9 }}{{ if .Recursive }}{{ $maxSize = 14 }}{{ end }}
+    {{formatHelpRow $maxSize "arguments" "Parse ordinary Go values."}}
     {{formatHelpRow $maxSize "context" "Context commands."}}
 {{- if .Recursive}}
     {{formatHelpRow $maxSize "context show" "Show inherited context."}}

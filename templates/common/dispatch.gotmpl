@@ -1,6 +1,6 @@
 {{define "dispatch_action"}}
     {{if .ReturnsError}}
-    {{if gt .ReturnCount 1}}{{range until (add .ReturnCount -1)}}_, {{end}}{{end}}actionErr := {{dispatchLocalName . "dispatcher"}}.{{.DispatchMethod}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
+    actionErr := {{dispatchLocalName . "dispatcher"}}.{{.DispatchMethod}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
     if actionErr != nil {
         var exitCode *cmd.ErrExitCode
         if errors.As(actionErr, &exitCode) { return actionErr }

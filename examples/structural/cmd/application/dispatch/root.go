@@ -209,6 +209,12 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	c.FlagSet.Usage = c.Usage
 
 	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewArguments() })
+		c.Commands["arguments"] = subCmd
+
+	}
+
+	{
 		subCmd := NewLazyCommand(func() Cmd { return c.NewContext() })
 		c.Commands["context"] = subCmd
 

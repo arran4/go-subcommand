@@ -910,7 +910,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							fp.PlusValue.Func.PackagePath = importPath
 							fp.PlusValue.Func.CommandPackageName = f.Name.Name
 						}
-						fp.DefaultExpr = resolveDefaultExpressionImport(fp.Default, f.Imports)
+						fp.DefaultExpr = resolveDefaultExpressionImport(fp.Default, f.Imports, importPath, f.Name.Name)
 
 						fp.HasExplicitCLISpec = len(fp.FlagAliases) > 0 || len(fp.ShortAliases) > 0 || len(fp.LongAliases) > 0 ||
 							fp.IsPositional || fp.IsVarArg || fp.HasDefaultValue || fp.Required || fp.Optional ||
@@ -976,7 +976,6 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 			}
 
 			returnsError := false
-			errorCount := 0
 			returnCount := 0
 			if s.Type.Results != nil {
 				for _, r := range s.Type.Results.List {
@@ -987,10 +986,6 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 					}
 					if ident, ok := r.Type.(*ast.Ident); ok && ident.Name == "error" {
 						returnsError = true
-						errorCount++
-						if len(r.Names) > 1 {
-							errorCount += len(r.Names) - 1
-						}
 					}
 				}
 
@@ -1002,13 +997,10 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				signatureError = signatureErr.Error()
 			}
 
-			if returnsError && s.Type.Results != nil {
-				last := s.Type.Results.List[len(s.Type.Results.List)-1]
-				ident, ok := last.Type.(*ast.Ident)
-				if errorCount != 1 || !ok || ident.Name != "error" || len(last.Names) > 1 {
-					return fmt.Errorf("function %s: error must be a single final return value", s.Name.Name)
-				}
+			if returnCount > 1 {
+				return fmt.Errorf("function %s has multiple return values, which is not implemented yet", s.Name.Name)
 			}
+
 			docStartLine := 1
 			if s.Doc != nil && fset != nil {
 				docStartLine = fset.Position(s.Doc.Pos()).Line
@@ -1086,7 +1078,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 // qualified default expression.  Rendering must not guess an import path from
 // its source qualifier: an alias can differ from both the package and path
 // base names.
-func resolveDefaultExpressionImport(value string, imports []*ast.ImportSpec) *model.FuncRef {
+func resolveDefaultExpressionImport(value string, imports []*ast.ImportSpec, currentPath, currentName string) *model.FuncRef {
 	expression, err := parser.ParseExpr(value)
 	if err != nil {
 		return nil
@@ -1116,6 +1108,9 @@ func resolveDefaultExpressionImport(value string, imports []*ast.ImportSpec) *mo
 		if importName == qualifier {
 			return &model.FuncRef{ImportPath: importPath, PackagePath: importPath, CommandPackageName: qualifier}
 		}
+	}
+	if qualifier == currentName && currentName != "main" {
+		return &model.FuncRef{ImportPath: currentPath, PackagePath: currentPath, CommandPackageName: qualifier}
 	}
 	return nil
 }

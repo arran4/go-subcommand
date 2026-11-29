@@ -4,6 +4,7 @@ package main
 
 import (
 	"io"
+	"time"
 
 	"example.com/structural/internal/cli"
 	"example.com/structural/internal/management"
@@ -17,6 +18,10 @@ func (defaultDispatcher) Root(arg0 management.Context) {
 	cli.Root(arg0)
 }
 
+func (defaultDispatcher) Arguments(arg0 bool, arg1 int, arg2 time.Duration, arg3 *string, arg4 []string, arg5 string) {
+	cli.Arguments(arg0, arg1, arg2, arg3, arg4, arg5)
+}
+
 func (defaultDispatcher) Context(arg0 management.Context) {
 	cli.Context(arg0)
 }
@@ -25,7 +30,7 @@ func (defaultDispatcher) ContextShow(arg0 management.Context) {
 	cli.ShowContext(arg0)
 }
 
-func (defaultDispatcher) Count(arg0 management.Count) (management.Count, error) {
+func (defaultDispatcher) Count(arg0 management.Count) management.Count {
 	return cli.Count(arg0)
 }
 
@@ -41,15 +46,15 @@ func (defaultDispatcher) HistoryScreen() {
 	cli.History()
 }
 
-func (defaultDispatcher) Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+func (defaultDispatcher) Inspect() struct{ Name management.Name } {
 	return cli.Inspect()
 }
 
-func (defaultDispatcher) Pair() (management.Name, errors.Name, error) {
-	return cli.Pair()
+func (defaultDispatcher) Pair(arg0 errors.Name) management.Name {
+	return cli.Pair(arg0)
 }
 
-func (defaultDispatcher) Read(arg0 io.ReadCloser) (string, error) {
+func (defaultDispatcher) Read(arg0 io.ReadCloser) error {
 	return cli.Read(arg0)
 }
 

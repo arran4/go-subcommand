@@ -88,9 +88,11 @@ cmd/
         dispatcher.go
         dispatch/
             root.go
+            root_test.go
             flag_helpers.go
             session.go
             session_list.go
+            session_list_test.go
             session_switch.go
         templates/
             templates.go
@@ -233,9 +235,9 @@ both canonical paths; names never gain arbitrary numeric suffixes.
 Each selected action uses one inline structural assertion before its existing
 execution pipeline. The default adapter forwards the exact Go signature,
 including named parameters, variadic arguments and return types. `Execute`
-discards non-error results; a final `error` retains the existing help, usage,
-explicit-exit and action-error behavior. Multiple error results or an error
-before the final result are unsupported. Unexported signature types/members and
+accepts actions with zero or one result. `Execute` discards a non-error result;
+a single `error` retains the existing help, usage, explicit-exit and action-error
+behavior. Multiple action results remain unsupported in both modes. Unexported signature types/members and
 types defined in `package main` cannot form a reusable public method contract
 and produce diagnostics. Action functions in `package main` must belong to
 the generated executable package; put other entry actions in an importable
@@ -271,17 +273,111 @@ invocation-owned. Receiver state belongs to the application and can be shared
 across fresh roots. Reusing a single root as a resettable command engine is not
 an additional contract of this feature.
 
+## Supporting declarations in the action package
+
+An action package can also own its custom parser, provider, initializer, default
+expression and named types, provided that it does not import its generated
+dispatcher. The example's complete [operations source](https://github.com/arran4/go-subcommand/blob/main/examples/structural/internal/operations/operations.go)
+uses the existing annotations:
+
+```go
+// Package errors deliberately collides with the generated errors import.
+package errors
+
+import (
+	"fmt"
+)
+
+func ParseName(value string) (string, error) {
+	fmt.Println("parse:" + value)
+	return "parsed:" + value, nil
+}
+func OpenResource() (string, error) { fmt.Println("provide:local"); return "local-resource", nil }
+func Initialize() error             { fmt.Println("initialize:local"); return nil }
+func DefaultLabel() string          { return "local-default" }
+
+// Root is a subcommand `support` -- Same-package command infrastructure.
+// Initializer: Initialize
+// Flags:
+//
+//	name: (parser: ParseName) --name Name to convert.
+//	resource: (generator: OpenResource) Local resource.
+//	label: (default: errors.DefaultLabel()) --label Local default expression.
+func Root(name, resource, label string) error {
+	fmt.Printf("root:%s:%s:%s\n", name, resource, label)
+	return nil
+}
+```
+
+This complete root example uses the same declarations as the linked source.
+It deliberately declares `package errors` to exercise alias collisions with
+standard-library `errors`. Generated dispatch code imports it as `errors_2`
+and calls its helpers. The sibling `supportvalues` package declares `package
+testing`, imported as `alt` by the actions, exercising a distinct import path,
+package name and source alias. Root and nested invocations work in both modes:
+
+```sh
+cd examples/structural
+go generate ./...
+GOTOOLCHAIN=go1.22.12 go run ./cmd/support --name Ada
+GOTOOLCHAIN=go1.22.12 go run ./cmd/support remote work
+```
+
+```text
+parse:Ada
+initialize:local
+provide:local
+root:parsed:Ada:local-resource:local-default
+parse-remote:work
+initialize:local
+initialize:remote
+provide:remote
+remote:remote:work:remote-resource:remote-default
+```
+
+## Generated tests
+
+Both modes emit one test file per root and subcommand. Separated tests supply
+private test-only receivers with exact action signatures and zero-valued results.
+Each invocation constructs a fresh root, checks that the selected method ran,
+and compares captured arguments with the parsed fields and known input values.
+The `arguments` and `echo` commands exercise flags, positionals, pointers, slices,
+durations and variadics. Constructor context retains its exact type.
+
+Help and unknown-flag checks remain independent of action implementations;
+unknown-flag checks are omitted for commands that explicitly capture unmatched
+argv. Action tests also check the typed missing-method error and canonical path.
+A custom parser's valid input or a provider/guard/initializer's external resources
+cannot be invented safely: affected execution cases call `t.Skip` with a reason.
+Required custom values can also prevent a generated missing-method case. These
+cases need application fixtures; the example's interactive tests and supporting
+executable invocations cover those dependencies. Default expressions and custom
+parsers can still execute during construction or binding and should be pure.
+
+Run the generated tests with `go test ./...` and
+`GOTOOLCHAIN=go1.22.12 go test ./...`. No production test hooks or calls to the
+real business actions are needed in separated tests. The ordinary test templates
+retain their existing `CommandAction` convention, with explicit skips for inputs
+and business dependencies that require an application fixture.
+
 ## Regeneration and adoption
 
-Switching between ordinary and separated generation, or changing the dispatcher
-package name, removes obsolete generator-owned Go files only after validating
-and rendering the complete request. Handwritten files remain in place. Existing
-`--force` rules still apply when extra handwritten files are in an output
-directory. A handwritten extension targeting a package that is moved must be
-adapted by the application; retaining its bytes does not make the old package
-continue to build. `--clean` remains available for general generated-output
-cleanup. Keep one pinned project generation command and regenerate from source
-rather than editing generated main or the forwarding adapter.
+When switching between ordinary and separated generation, or changing the
+package name, use the established broad cleanup of generated output directories:
+
+```sh
+gosubc generate --clean --force --separate-dispatch
+# Switch back to ordinary generation:
+gosubc generate --clean --force --separate-dispatch=false
+```
+
+Validation and rendering finish before cleanup starts. Cleanup retains handwritten
+files, and `--force` permits extra files in output directories. Treat generated
+output directories as generator-owned: other generated code there can be removed
+by cleanup. Keep handwritten extensions elsewhere where practical. An extension
+of a moved package must be adapted by the application. Keep one pinned project
+generation command and regenerate from source rather than editing generated
+main or the forwarding adapter.
 
 An interactive shell can remove its management-command switch, management flag
 parser, argument-count checks and handwritten help text. It still owns shell
