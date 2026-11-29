@@ -259,6 +259,13 @@ Inside a `Flags:` block or inline/preceding comments, you can use the following 
 
 Multiple parenthesized attributes can be combined with semicolons, for example `(required; parser: ParseThing)`.
 
+**Since version:** Unreleased for the parameter comment association fix.
+
+A trailing annotation applies to its Go parameter declaration. Use a standalone
+comment immediately above a declaration to annotate it from the preceding line.
+A `Flags:` entry takes precedence over inline and preceding annotations for
+the same parameter.
+
 #### Optional-value flags
 
 **Since version:** v0.0.32 (GNU).

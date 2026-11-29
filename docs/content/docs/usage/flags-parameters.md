@@ -7,6 +7,41 @@ weight: 3
 
 Annotated action parameters map to CLI flags by default. Prefer an indented `Flags:` block; inline parameter comments and preceding parameter comments are also supported, in that priority order.
 
+## Defaults in parameter comments
+
+**Since version:** Unreleased for the parameter comment association fix.
+
+A trailing comment supplies metadata to the parameter declaration it follows.
+A standalone comment immediately above a declaration supplies its preceding
+metadata. A `Flags:` entry for that parameter takes precedence.
+
+Save this as `mainflags.go` in a fresh Go module.
+
+```go
+package mainflags
+
+import "fmt"
+
+// Show is a subcommand `settings` -- Show the selected settings.
+func Show(
+	label string, // --label (default: "light") Display label.
+	path string,  // --path Settings path.
+) {
+	fmt.Printf("label=%q path=%q\n", label, path)
+}
+```
+
+Run the unreleased generator built from this checkout.
+
+```sh
+gosubc generate --emit-go-generate=false
+go run ./cmd/settings
+go run ./cmd/settings --help
+```
+
+The action prints `label="light" path=""`. Help shows a default for
+`--label` and leaves the default column empty for `--path`.
+
 ## Copyable example
 
 Save the following as `complex.go` in a fresh Go module. This is the action source from [examples/complex](https://github.com/arran4/go-subcommand/tree/v0.0.33/examples/complex), excluding its generation directive.

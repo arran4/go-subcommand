@@ -2,6 +2,7 @@ package commentv1
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"go/ast"
 	"go/build"
@@ -435,6 +436,53 @@ func collectSubCommands(cmd *model.Command, name string, sct *SubCommandTree, pa
 	return subCommands
 }
 
+// The Go parser does not normally attach comments to parameter fields. Use the
+// field boundaries and physical source lines for those comments.
+func parameterComments(file *token.File, src []byte, comments []*ast.CommentGroup, params *ast.FieldList, index int) (inline, preceding ParsedParam) {
+	field := params.List[index]
+	line := func(pos token.Pos) int { return file.PositionFor(pos, false).Line }
+	firstLine, lastLine := line(field.Pos()), line(field.End())
+	lower, upper := params.Opening+1, params.Closing
+	if index > 0 {
+		lower = params.List[index-1].End()
+	}
+	if index+1 < len(params.List) {
+		upper = params.List[index+1].Pos()
+	}
+
+	inlineText, precedingText := field.Comment.Text(), field.Doc.Text()
+	for _, comment := range comments {
+		if comment.Pos() < lower {
+			continue
+		}
+		if comment.End() > upper {
+			break
+		}
+		startLine := line(comment.Pos())
+		if comment.Pos() >= field.Pos() {
+			if inlineText == "" && (startLine == firstLine || startLine == lastLine) {
+				inlineText = comment.Text()
+			}
+			continue
+		}
+		// A comment before this field can still trail the previous field,
+		// including a block comment followed by another field on the same line.
+		if index > 0 && startLine == line(lower) {
+			continue
+		}
+		if startLine == firstLine && inlineText == "" {
+			inlineText = comment.Text()
+		}
+		if precedingText == "" && line(comment.End()) == firstLine-1 {
+			prefix := src[file.Offset(file.LineStart(startLine)):file.Offset(comment.Pos())]
+			if len(bytes.TrimSpace(prefix)) == 0 {
+				precedingText = comment.Text()
+			}
+		}
+	}
+	return parseParamDetails(inlineText), parseParamDetails(precedingText)
+}
+
 func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reader, cmdTree *CommandsTree) error {
 	src, err := io.ReadAll(file)
 	if err != nil {
@@ -497,7 +545,8 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 						allFuncParamNames[name.Name] = true
 					}
 				}
-				for _, p := range s.Type.Params.List {
+				for i, p := range s.Type.Params.List {
+					inline, preceding := parameterComments(fset.File(p.Pos()), src, f.Comments, s.Type.Params, i)
 					for _, name := range p.Names {
 						typeName := ""
 						isVarArg := false
@@ -630,52 +679,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							candidates = append(candidates, ParsedParam{})
 						}
 
-						// 2. Inline comment
-						var inlineComment string
-						if p.Comment != nil {
-							inlineComment = p.Comment.Text()
-						}
-						if inlineComment == "" {
-							pLine := fset.Position(p.Pos()).Line
-							for _, cg := range f.Comments {
-								cPos := fset.Position(cg.Pos())
-								if cPos.Line == pLine {
-									inlineComment = cg.Text()
-									break
-								}
-							}
-						}
-						if inlineComment != "" {
-							candidates = append(candidates, parseParamDetails(inlineComment))
-						} else {
-							candidates = append(candidates, ParsedParam{})
-						}
-
-						// 3. Preceding comment
-						var precedingComment string
-						if p.Doc != nil {
-							precedingComment = p.Doc.Text()
-						}
-						// Fallback if p.Doc is empty: look for comment ending on line-1
-						if precedingComment == "" {
-							pLine := fset.Position(p.Pos()).Line
-							for _, cg := range f.Comments {
-								// If the comment is the function's doc, ignore it
-								if s.Doc != nil && cg.Pos() == s.Doc.Pos() {
-									continue
-								}
-								cEndLine := fset.Position(cg.End()).Line
-								if cEndLine == pLine-1 {
-									precedingComment = cg.Text()
-									break
-								}
-							}
-						}
-						if precedingComment != "" {
-							candidates = append(candidates, parseParamDetails(precedingComment))
-						} else {
-							candidates = append(candidates, ParsedParam{})
-						}
+						candidates = append(candidates, inline, preceding)
 
 						// Merge Logic Priority:
 						// 1. Flags: block (Top)
