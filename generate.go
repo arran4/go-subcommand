@@ -355,7 +355,11 @@ func CleanGeneratedFiles(dir string, manDir string) error {
 				if err != nil {
 					return nil
 				}
-				if isGenerated(content) {
+				owned := isGenerated(content)
+				if filepath.Ext(path) == ".go" {
+					owned = isOwnedGeneratedGo(content)
+				}
+				if owned {
 					if err := os.Remove(path); err != nil {
 						return err
 					}
