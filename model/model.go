@@ -344,7 +344,13 @@ type Command struct {
 	// ReturnsError indicates if the command function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
-	ReturnCount int
+	ReturnCount          int
+	ActionSignatureError string          `json:"-"`
+	ActionSignature      string          `json:"-"`
+	ActionTypeImports    []TypeImportRef `json:"-"`
+	ActionCanonicalPath  string          `json:"-"`
+	DispatchMethod       string          `json:"-"`
+
 	// Aliases holds aliases defined on the application root.
 	Aliases []string
 	// DefaultRoute specifies an explicit default route for bare invocation (e.g. "help simple" or "tools docs simple").
@@ -357,7 +363,7 @@ type Command struct {
 	ResolvedCLIParser string
 	// GeneratedPackageName is the package selected for generated command code.
 	// It is empty for the compatible executable mode, which uses package main.
-	// Dispatcher-only generation sets it to an importable package name.
+	// Separated generation sets it to an importable package name.
 	GeneratedPackageName string
 	// SuppressGoGenerate omits the nested regeneration directive from generated
 	// main.go. Its zero value retains the compatible default of emitting it.
@@ -376,9 +382,9 @@ func (c *Command) GeneratedPackage() string {
 	return c.GeneratedPackageName
 }
 
-// DispatcherOnly reports whether this command tree is generated as an
+// Separated reports whether this command tree is generated as an
 // importable package rather than an executable package main.
-func (c *Command) DispatcherOnly() bool {
+func (c *Command) Separated() bool {
 	return c != nil && c.GeneratedPackageName != ""
 }
 
@@ -423,6 +429,7 @@ func (c *Command) HasAction() bool {
 }
 
 type FunctionParameter struct {
+	DeferPositionalIO bool `json:"-"`
 	// Name is the name of the parameter in the function signature.
 	Name string
 	// Type is the Go type of the parameter (e.g., "string", "int", "[]string").
@@ -867,7 +874,7 @@ func (cmd *Command) StderrFieldName() string {
 func (cmd *Command) RootOptionsIOFieldName() string {
 	used := make(map[string]bool)
 	for _, p := range cmd.ConstructorParameters() {
-		used[p.Name] = true
+		used[cmd.ConstructorOptionFieldName(p)] = true
 	}
 	return pickUniqueName("IO", []string{"Streams", "CommandIO"}, "IO", used)
 }
@@ -1581,7 +1588,13 @@ type SubCommand struct {
 	// ReturnsError indicates if the function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
-	ReturnCount int
+	ReturnCount          int
+	ActionSignatureError string          `json:"-"`
+	ActionSignature      string          `json:"-"`
+	ActionTypeImports    []TypeImportRef `json:"-"`
+	ActionCanonicalPath  string          `json:"-"`
+	DispatchMethod       string          `json:"-"`
+
 	// CLIParser is the explicit runtime CLI parser backend selected for this subcommand.
 	CLIParser string
 	// ResolvedCLIParser is the validated runtime CLI parser backend after inheritance and generator defaults.
@@ -2806,4 +2819,50 @@ func OrderedGenerators(params []*FunctionParameter) []*FunctionParameter {
 		}
 	}
 	return ordered
+}
+
+// DispatchMethodName uses the same word normalization as generated provider names.
+func DispatchMethodName(path string) string { return toPascalCase(path) }
+
+// DispatcherFieldName keeps the optional receiver separate from application fields.
+func (cmd *Command) DispatcherFieldName() string {
+	used := map[string]bool{}
+	for _, p := range cmd.Parameters {
+		used[p.Name] = true
+	}
+	for _, sp := range cmd.SharedProviders {
+		used[sp.ValueFieldName()] = true
+		used[sp.OnceFieldName()] = true
+		used[sp.ErrorFieldName()] = true
+		used[sp.MethodName()] = true
+	}
+	for _, sc := range cmd.SubCommands {
+		used[sc.ConstructorMethodName] = true
+	}
+	return pickUniqueName("dispatcher", []string{"actionReceiver"}, "dispatcher", used)
+}
+
+func (cmd *Command) RootOptionsDispatcherFieldName() string {
+	used := map[string]bool{cmd.RootOptionsIOFieldName(): true}
+	for _, p := range cmd.ConstructorParameters() {
+		used[cmd.ConstructorOptionFieldName(p)] = true
+	}
+	return pickUniqueName("Dispatcher", []string{"ActionReceiver"}, "Dispatcher", used)
+}
+
+// ConstructorOptionFieldName exports constructor options from a reusable package.
+// Ordinary mode retains the original field names and output.
+func (cmd *Command) ConstructorOptionFieldName(target *FunctionParameter) string {
+	if !cmd.Separated() {
+		return target.Name
+	}
+	used := map[string]bool{}
+	for _, p := range cmd.ConstructorParameters() {
+		name := pickUniqueName(toPascalCase(p.Name), nil, toPascalCase(p.Name), used)
+		if p == target {
+			return name
+		}
+		used[name] = true
+	}
+	return toPascalCase(target.Name)
 }

@@ -75,3 +75,13 @@ gosubc syntax
 ```
 
 See [feature versions](../../usage/feature-versions/) before using capabilities described on current main.
+
+## Reusable command package
+
+**Since version:** unreleased.
+
+`gosubc generate --separate-dispatch` retains the generated executable and adds
+an importable `dispatch` package. `--dispatcher-package commands` changes the
+package name when this mode is enabled. `--separate-dispatch=false` retains
+ordinary direct-call output. These settings also work in native and JSON project
+configuration. See the [complete integration and regeneration example](../../advanced/structural-dispatch/).

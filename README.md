@@ -491,7 +491,7 @@ actions, and a reused tree receives a fresh presence map for each invocation.
 func Root(buildInfo buildinfo.BuildInfo) {}
 ```
 
-The existing `NewRoot(name, version, commit, date)` remains available for compatibility and supplies zero values for declared context. Applications that need the context must call the typed `NewRootWithContext` constructor (or use dispatcher-only generation).
+The existing `NewRoot(name, version, commit, date)` remains available for compatibility and supplies zero values for declared context. Applications that need the context must call the typed `NewRootWithContext` constructor (or use the opt-in separated generation mode).
 
 ### Supported Types
 
@@ -1031,26 +1031,51 @@ once as literal content; it cannot recursively include other files.
 depend on go-subcommand at runtime. Parsing, validation and rendering finish
 before `--clean` removes owned old output, so invalid metadata preserves it.
 
-### Importable dispatcher output
+### Reusable structural dispatcher
 
-The default output is an executable in `package main`. Applications that own
-their process entry point can instead generate an importable dispatcher by
-calling `GenerateWithFS` with a typed `GenerateOptions` value at generation
-time:
+**Since version:** unreleased. The published v0.0.34 generator does not include this mode.
 
-```go
-go_subcommand.GenerateWithFS(
-    sourceFS, writer, projectDir, "", "commentv1", parseOptions,
-    false, false, nil, false, false, "", "", "",
-    go_subcommand.GenerateOptions{DispatcherPackage: "dispatch"},
-)
+Ordinary generation keeps `package main`, its existing layout and direct calls
+into annotated functions. Enable separated generation to keep that executable
+and add one importable command package:
+
+```sh
+gosubc generate --separate-dispatch
+# Choose another package name when needed:
+gosubc generate --separate-dispatch --dispatcher-package commands
 ```
 
-This omits generated `main.go` and writes the command tree as `package
-dispatch`. A handwritten executable can import `your.module/cmd/yourapp`, call
-`NewRoot` (or `NewRootWithContext` when using root context), and choose its own
-startup, error-rendering, and exit policy. This is a generation-time API only:
-the generated dispatcher has no runtime dependency on `go-subcommand`.
+The default reusable package is `your.module/cmd/yourapp/dispatch`. Generated
+main supplies a complete forwarding adapter; `go build ./cmd/yourapp` and
+`go install ./cmd/yourapp` retain their existing paths and linker variables.
+An embedded caller supplies `RootOptions.Dispatcher`, an ordinary object that
+implements only its selected actions, and creates a fresh root per invocation.
+`application session list` maps to `SessionList`, aliases use the canonical
+method, and the root action maps to `Root`. Missing methods return the generated
+`*dispatch.ErrDispatcherMethodNotImplemented` before providers, guards or file
+acquisition. Help and version work with a nil receiver. External execution is
+the caller's decision; user-defined parsers must be side-effect free for safe
+replay after a declined invocation.
+
+Project configuration uses the same settings:
+
+```text
+format-version: 1
+separate-dispatch: true
+dispatcher-package: dispatch
+```
+
+`--separate-dispatch=false` keeps ordinary generation even when a package name
+is configured. Layout switching removes obsolete generator-owned Go files;
+handwritten files are retained. Existing `--force` rules still apply to extra
+handwritten files in output directories.
+
+See the [complete integration guide](https://arran4.github.io/go-subcommand/docs/advanced/structural-dispatch/)
+and the [standalone example](examples/structural/) for annotated actions, partial
+receivers, exact error handling, package dependencies, generation commands and
+expected output. Named types, custom parsers and providers must live in
+importable packages that keep the application's imports acyclic. Generated
+applications have no runtime dependency on go-subcommand.
 
 ### `gosubc template`
 

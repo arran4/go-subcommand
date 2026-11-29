@@ -9,6 +9,7 @@ Each directory under [examples/](https://github.com/arran4/go-subcommand/tree/ma
 
 | Example | Demonstrates | Invocation |
 | --- | --- | --- |
+| [structural](https://github.com/arran4/go-subcommand/tree/main/examples/structural) | Standalone executable and embedded partial receiver (**Since version:** unreleased) | `go run ./cmd/application shell` |
 | [basic1](https://github.com/arran4/go-subcommand/tree/main/examples/basic1) | Minimal action | `go run ./cmd/basic1 example1` |
 | [complex](https://github.com/arran4/go-subcommand/tree/main/examples/complex) | Flags, defaults, nesting and duration | `go run ./cmd/complex toplevel -n test` |
 | [returns](https://github.com/arran4/go-subcommand/tree/main/examples/returns) | Returning errors | `go run ./cmd/returns simple` |

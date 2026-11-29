@@ -24,6 +24,8 @@ type Generate struct {
 	manDir              string
 	parserName          string
 	cliParser           string
+	separateDispatch    bool
+	dispatcherPackage   string
 	paths               []string
 	recursive           bool
 	force               bool
@@ -143,6 +145,30 @@ func (c *Generate) Execute(args []string) (err error) {
 					}
 				}
 				c.cliParser = value
+
+			case "separateDispatch", "separate-dispatch":
+				seenFlags["separateDispatch"] = true
+				if hasValue {
+					b, err := strconv.ParseBool(value)
+					if err != nil {
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+					}
+					c.separateDispatch = b
+				} else {
+					c.separateDispatch = true
+				}
+
+			case "dispatcherPackage", "dispatcher-package":
+				seenFlags["dispatcherPackage"] = true
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				c.dispatcherPackage = value
 
 			case "paths", "path":
 				seenFlags["paths"] = true
@@ -376,6 +402,10 @@ func (c *RootCmd) NewGenerate() *Generate {
 
 	set.StringVar(&v.cliParser, "cli-parser", "gnu", "Name of the runtime CLI parser backend to use")
 
+	set.BoolVar(&v.separateDispatch, "separate-dispatch", false, "Generate a reusable structural dispatcher alongside main")
+
+	set.StringVar(&v.dispatcherPackage, "dispatcher-package", "dispatch", "Importable dispatcher package name")
+
 	set.Var((*StringSlice)(&v.paths), "path", "Paths to search for subcommands (relative to dir)")
 
 	set.BoolVar(&v.recursive, "recursive", true, "Search recursively")
@@ -406,7 +436,7 @@ func (c *RootCmd) NewGenerate() *Generate {
 
 	v.CommandAction = func(c *Generate) error {
 
-		err := go_subcommand.GenerateCLIConfiguredAction(c.dir, c.manDir, c.parserName, c.cliParser, c.paths, c.recursive, c.force, c.clean, c.replaceTemplates, c.projectProvenance, c.timestamp, c.emitGoGenerate, c.regenerationCommand, c.provVersion, c.provCommit, c.provDate, c.configPath, c.explicit)
+		err := go_subcommand.GenerateCLIConfiguredDispatchAction(c.dir, c.manDir, c.parserName, c.cliParser, c.separateDispatch, c.dispatcherPackage, c.paths, c.recursive, c.force, c.clean, c.replaceTemplates, c.projectProvenance, c.timestamp, c.emitGoGenerate, c.regenerationCommand, c.provVersion, c.provCommit, c.provDate, c.configPath, c.explicit)
 		if err != nil {
 			var exitCode *cmd.ErrExitCode
 			if errors.As(err, &exitCode) {

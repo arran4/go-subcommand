@@ -38,20 +38,7 @@ func toWriteCloser(w io.Writer) io.WriteCloser {
 	return nopWriteCloser{w}
 }
 {{- end}}
-{{if .DispatcherOnly}}
-var (
-	version = "dev"
-	commit  = "none"
-	date    = "unknown"
-)
 
-// Provenance records the generator inputs embedded in this command tree.
-var (
-	GeneratorVersion = "{{if .Provenance}}{{ .Provenance.Version }}{{end}}"
-	GeneratedAt      = "{{if .Provenance}}{{ .Provenance.Timestamp }}{{end}}"
-	ProjectCommit    = "{{if .Provenance}}{{ .Provenance.ProjectCommit }}{{end}}"
-)
-{{end}}
 
 type Cmd interface {
 	Execute(args []string) error
@@ -102,7 +89,17 @@ func executeUsage(out io.Writer, templateName string, data {{if minGoVersion "1.
 	return templates.GetTemplates().ExecuteTemplate(out, templateName, data)
 }
 
+{{if .Separated}}
+// ErrDispatcherMethodNotImplemented means the selected action was declined
+// before providers, guards, or generated resource acquisition. Custom parsers
+// must be side-effect free if the caller intends to replay argv externally.
+type ErrDispatcherMethodNotImplemented struct { Command, Method string }
+func (e *ErrDispatcherMethodNotImplemented) Error() string {
+    return fmt.Sprintf("command %s requires dispatcher method %s", e.Command, e.Method)
+}
+{{end}}
 type RootCmd struct {
+ {{if .Separated}}{{.DispatcherFieldName}} interface{}{{end}}
 	*flag.FlagSet
 	Commands map[string]func() Cmd
 	Version  string
@@ -114,7 +111,7 @@ type RootCmd struct {
 	{{- range .Parameters}}
 	{{.Name}} {{if .IsVarArg}}[]{{end}}{{.GeneratedType}}
 	{{- end}}
-	CommandAction func(c *RootCmd) error
+	{{if not .Separated}}CommandAction func(c *RootCmd) error{{end}}
 	{{- if eq .ResolvedCLIParser "plus-minus" }}
 	plusMinusCommit func() error
 	seenFlags       map[string]bool
@@ -220,9 +217,11 @@ type CommandIO struct {
 }
 
 type RootOptions struct {
+ {{if .Separated}}// Dispatcher may be nil for help or a partial structural action receiver.
+ {{.RootOptionsDispatcherFieldName}} interface{}{{end}}
 	{{.RootOptionsIOFieldName}} CommandIO
 	{{- range .ConstructorParameters}}
-	{{.Name}} {{.GeneratedType}}
+	{{$.ConstructorOptionFieldName .}} {{.GeneratedType}}
 	{{- end}}
 }
 
@@ -277,7 +276,7 @@ func NewRoot(name, version, commit, date string) (*RootCmd, error) {
 func NewRootWithContext(name, version, commit, date string{{range .ConstructorParameters}}, {{$.ConstructorArgName .}} {{.GeneratedType}}{{end}}) (*RootCmd, error) {
 	return NewRootWithOptions(name, version, commit, date, RootOptions{
 		{{- range .ConstructorParameters}}
-		{{.Name}}: {{$.ConstructorArgName .}},
+		{{$.ConstructorOptionFieldName .}}: {{$.ConstructorArgName .}},
 		{{- end}}
 	})
 }
@@ -285,7 +284,8 @@ func NewRootWithContext(name, version, commit, date string{{range .ConstructorPa
 
 func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*RootCmd, error) {
 	c := &RootCmd{
-		FlagSet:  flag.NewFlagSet(name, flag.ExitOnError),
+ {{if .Separated}}{{.DispatcherFieldName}}: opts.{{.RootOptionsDispatcherFieldName}},
+ {{end}}		FlagSet:  flag.NewFlagSet(name, flag.ExitOnError),
 		Commands: make(map[string]func() Cmd),
 		Version:  version,
 		Commit:   commit,
@@ -294,13 +294,13 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		{{.StdoutFieldName}}: opts.{{.RootOptionsIOFieldName}}.Stdout,
 		{{.StderrFieldName}}: opts.{{.RootOptionsIOFieldName}}.Stderr,
 		{{- range .ConstructorParameters}}
-		{{.Name}}: opts.{{.Name}},
+		{{.Name}}: opts.{{$.ConstructorOptionFieldName .}},
 		{{- end}}
 	}
 	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 {{- template "flag_definitions" (list "c" "c" .Parameters) }}
-	{{if .FunctionName}}
+	{{if and .FunctionName (not .Separated)}}
 	c.CommandAction = func(c *RootCmd) error {
 		{{if .ReturnsError}}
 		{{- if gt .ReturnCount 1 }}
@@ -610,6 +610,10 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	{{- if .FunctionName }}
 
 {{- template "positional_args_parsing" .Parameters }}
+ {{- if and .Separated .FunctionName}}
+ {{dispatchLocalName . "dispatcher"}}, {{dispatchLocalName . "ok"}} := c.{{.DispatcherFieldName}}.(interface { {{.DispatchMethod}}{{dispatchSignature .}} })
+ if !{{dispatchLocalName . "ok"}} { return &ErrDispatcherMethodNotImplemented{Command: "{{.ActionCanonicalPath}}", Method: "{{.DispatchMethod}}"} }
+ {{- end}}
 
 	{{- if eq .ResolvedCLIParser "plus-minus" }}
 	if err := c.commitAll(); err != nil {
@@ -713,11 +717,15 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	}
 	{{- end }}
 	{{- end }}
+    {{- if and .Separated .FunctionName}}
+    {{template "dispatch_action" .}}
+    {{- else}}
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
 			return err
 		}
 	}
+    {{- end}}
 	{{- end }}
 
 	{{- if .FunctionName}}

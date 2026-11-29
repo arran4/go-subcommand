@@ -58,24 +58,27 @@ type CommandTree struct {
 	ManSections []model.ManSection
 	CommandName string
 	*SubCommandTree
-	FunctionName       string
-	CommandPackageName string
-	DefinitionFile     string
-	DocStart           token.Pos
-	DocEnd             token.Pos
-	Parameters         []*model.FunctionParameter
-	ReturnsError       bool
-	ReturnCount        int
-	Description        string
-	ExtendedHelp       string
-	Aliases            []string
-	DefaultRoute       string
-	NoCommand          model.NoCommandPolicy
-	CLIParser          string
-	ImportPath         string
-	Initializers       []*model.InitializerConfig
-	SharedProviders    []*model.SharedProviderConfig
-	Requirements       []*model.RequirementConfig
+	FunctionName         string
+	CommandPackageName   string
+	DefinitionFile       string
+	DocStart             token.Pos
+	DocEnd               token.Pos
+	Parameters           []*model.FunctionParameter
+	ReturnsError         bool
+	ReturnCount          int
+	ActionSignatureError string
+	ActionSignature      string
+	ActionTypeImports    []model.TypeImportRef
+	Description          string
+	ExtendedHelp         string
+	Aliases              []string
+	DefaultRoute         string
+	NoCommand            model.NoCommandPolicy
+	CLIParser            string
+	ImportPath           string
+	Initializers         []*model.InitializerConfig
+	SharedProviders      []*model.SharedProviderConfig
+	Requirements         []*model.RequirementConfig
 }
 
 type CommandsTree struct {
@@ -253,6 +256,9 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 				clonedParams := make([]*model.FunctionParameter, len(cmdTree.Parameters))
 				for i, p := range cmdTree.Parameters {
 					cp := *p
+					if cp.HasConstructor() {
+						cp.Inherited = true
+					}
 					clonedParams[i] = &cp
 				}
 				subCmd := &model.SubCommand{
@@ -267,6 +273,10 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 					Parameters:             clonedParams,
 					ReturnsError:           cmdTree.ReturnsError,
 					ReturnCount:            cmdTree.ReturnCount,
+					ActionSignature:        cmdTree.ActionSignature,
+					ActionSignatureError:   cmdTree.ActionSignatureError,
+					ActionTypeImports:      cmdTree.ActionTypeImports,
+					ActionCanonicalPath:    cmdName,
 				}
 				cmdTree.Insert(cmdTree.ImportPath, cmdTree.CommandPackageName, segments, subCmd)
 			}
@@ -298,29 +308,33 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 		}
 
 		cmd := &model.Command{
-			Metadata:           cmdTree.Metadata,
-			ManSections:        cmdTree.ManSections,
-			Initializers:       cmdTree.Initializers,
-			SharedProviders:    cmdTree.SharedProviders,
-			Requirements:       cmdTree.Requirements,
-			DataModel:          d,
-			MainCmdName:        cmdName,
-			PackagePath:        rootCommands.PackagePath,
-			ImportPath:         cmdTree.ImportPath,
-			FunctionName:       cmdTree.FunctionName,
-			CommandPackageName: cmdTree.CommandPackageName,
-			DefinitionFile:     cmdTree.DefinitionFile,
-			DocStart:           cmdTree.DocStart,
-			DocEnd:             cmdTree.DocEnd,
-			Parameters:         cmdTree.Parameters,
-			ReturnsError:       cmdTree.ReturnsError,
-			ReturnCount:        cmdTree.ReturnCount,
-			Description:        cmdTree.Description,
-			ExtendedHelp:       cmdTree.ExtendedHelp,
-			Aliases:            cmdTree.Aliases,
-			DefaultRoute:       cmdTree.DefaultRoute,
-			NoCommand:          cmdTree.NoCommand,
-			CLIParser:          cmdTree.CLIParser,
+			Metadata:             cmdTree.Metadata,
+			ManSections:          cmdTree.ManSections,
+			Initializers:         cmdTree.Initializers,
+			SharedProviders:      cmdTree.SharedProviders,
+			Requirements:         cmdTree.Requirements,
+			DataModel:            d,
+			MainCmdName:          cmdName,
+			PackagePath:          rootCommands.PackagePath,
+			ImportPath:           cmdTree.ImportPath,
+			FunctionName:         cmdTree.FunctionName,
+			CommandPackageName:   cmdTree.CommandPackageName,
+			DefinitionFile:       cmdTree.DefinitionFile,
+			DocStart:             cmdTree.DocStart,
+			DocEnd:               cmdTree.DocEnd,
+			Parameters:           cmdTree.Parameters,
+			ReturnsError:         cmdTree.ReturnsError,
+			ReturnCount:          cmdTree.ReturnCount,
+			ActionSignature:      cmdTree.ActionSignature,
+			ActionSignatureError: cmdTree.ActionSignatureError,
+			ActionTypeImports:    cmdTree.ActionTypeImports,
+			ActionCanonicalPath:  cmdName,
+			Description:          cmdTree.Description,
+			ExtendedHelp:         cmdTree.ExtendedHelp,
+			Aliases:              cmdTree.Aliases,
+			DefaultRoute:         cmdTree.DefaultRoute,
+			NoCommand:            cmdTree.NoCommand,
+			CLIParser:            cmdTree.CLIParser,
 		}
 
 		allocator := parsers.NewNameAllocator()
@@ -962,6 +976,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 			}
 
 			returnsError := false
+			errorCount := 0
 			returnCount := 0
 			if s.Type.Results != nil {
 				for _, r := range s.Type.Results.List {
@@ -972,13 +987,28 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 					}
 					if ident, ok := r.Type.(*ast.Ident); ok && ident.Name == "error" {
 						returnsError = true
+						errorCount++
+						if len(r.Names) > 1 {
+							errorCount += len(r.Names) - 1
+						}
 					}
 				}
-				if returnCount > 1 {
-					return fmt.Errorf("function %s has multiple return values, which is not implemented yet", s.Name.Name)
-				}
+
 			}
 
+			signature, signatureErr := cmdTree.index.resolveActionSignature(s.Type, importPath, f.Name.Name, f.Imports)
+			signatureError := ""
+			if signatureErr != nil {
+				signatureError = signatureErr.Error()
+			}
+
+			if returnsError && s.Type.Results != nil {
+				last := s.Type.Results.List[len(s.Type.Results.List)-1]
+				ident, ok := last.Type.(*ast.Ident)
+				if errorCount != 1 || !ok || ident.Name != "error" || len(last.Names) > 1 {
+					return fmt.Errorf("function %s: error must be a single final return value", s.Name.Name)
+				}
+			}
 			docStartLine := 1
 			if s.Doc != nil && fset != nil {
 				docStartLine = fset.Position(s.Doc.Pos()).Line
@@ -1006,6 +1036,9 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				ct.Parameters = params
 				ct.ReturnsError = returnsError
 				ct.ReturnCount = returnCount
+				ct.ActionSignature = signature.GeneratedType
+				ct.ActionSignatureError = signatureError
+				ct.ActionTypeImports = signature.TypeImports
 				ct.Description = description
 				ct.ExtendedHelp = extendedHelp
 				ct.Aliases = aliases
@@ -1030,15 +1063,19 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				DefaultRoute:           defaultRoute,
 				IsDefault:              isDefault,
 				// SubCommandStructName is assigned during collection
-				DefinitionFile:  filename,
-				DocStart:        s.Doc.Pos(),
-				DocEnd:          s.Doc.End(),
-				Parameters:      params,
-				ReturnsError:    returnsError,
-				ReturnCount:     returnCount,
-				Initializers:    inits,
-				SharedProviders: shared,
-				Requirements:    reqs,
+				DefinitionFile:       filename,
+				DocStart:             s.Doc.Pos(),
+				DocEnd:               s.Doc.End(),
+				Parameters:           params,
+				ReturnsError:         returnsError,
+				ReturnCount:          returnCount,
+				ActionSignature:      signature.GeneratedType,
+				ActionSignatureError: signatureError,
+				ActionTypeImports:    signature.TypeImports,
+				ActionCanonicalPath:  strings.Join(append([]string{cmdName}, subCommandSequence...), " "),
+				Initializers:         inits,
+				SharedProviders:      shared,
+				Requirements:         reqs,
 			})
 		}
 	}

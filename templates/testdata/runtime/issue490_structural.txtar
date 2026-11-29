@@ -1,0 +1,5996 @@
+-- input/go.mod --
+module example.com/structural
+
+go 1.22
+-- input/internal/cli/actions.go --
+package cli
+
+import (
+	"fmt"
+	"io"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/interactive"
+	"example.com/structural/internal/management"
+	errors "example.com/structural/internal/other"
+)
+
+// Root is a subcommand `application` -- Application management.
+// Aliases: run
+// Flags:
+//
+//	context: (root context) Caller-owned application context.
+func Root(context management.Context) { fmt.Println("standalone:root") }
+
+// Context is a subcommand `application context` -- Context commands.
+// Flags:
+//
+//	context: (from parent) Caller-owned application context.
+func Context(context management.Context) {}
+
+// ShowContext is a subcommand `application context show` -- Show inherited context.
+// Flags:
+//
+//	context: (from parent) Caller-owned context.
+func ShowContext(context management.Context) { fmt.Println("context:" + context.Label) }
+
+// Session is a command `application session` -- Session management.
+// Initializer: "example.com/structural/internal/management".InitializeSession
+
+// List is a subcommand `application session list` -- List sessions.
+// Aliases: ls
+// Flags:
+//
+//	all: --all List all sessions.
+func List(all bool) error { management.List(all); return nil }
+
+// Switch is a subcommand `application session switch` -- Switch session.
+// Flags:
+//
+//	name: (parser: "example.com/structural/internal/management".ParseName) @1 Session name.
+func Switch(name management.Name) error { management.Switch(name); return nil }
+
+// History is a subcommand `application history screen` -- Show screen history.
+func History() { fmt.Println("standalone:history") }
+
+// Shell is a subcommand `application shell` -- Run commands in the interactive session.
+func Shell() error { return interactive.Demo() }
+
+// Echo is a subcommand `application echo` -- Echo words.
+// Flags:
+//
+//	words: ... Words to echo.
+func Echo(words ...string) { fmt.Println(strings.Join(words, "/")) }
+
+// Count is a subcommand `application count` -- Preserve named argument and return types.
+// Flags:
+//
+//	count: (parser: "example.com/structural/internal/management".ParseCount) --count Count value.
+func Count(count management.Count) (management.Count, error) {
+	fmt.Printf("count:%d\n", count)
+	return count, nil
+}
+
+// Write is a subcommand `application write` -- Write using an owned or borrowed stream.
+// Requires: management.Open, management.Guard
+// Flags:
+//
+//	resource: Required provider resource.
+//	out: (default: "-") --out Output stream.
+func Write(resource *management.Resource, out io.WriteCloser) error { return management.Write(out) }
+
+// Inspect is a subcommand `application inspect` -- Preserve anonymous return types.
+func Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+	fmt.Println("standalone:inspect")
+	return struct{ Name management.Name }{Name: "standalone"}, management.Named{}, nil
+}
+
+// Read is a subcommand `application read` -- Read a borrowed input stream.
+// Flags:
+//
+//	in: (default: "-") --in Input stream.
+func Read(in io.ReadCloser) (string, error) {
+	data, err := io.ReadAll(in)
+	fmt.Print(string(data))
+	return string(data), err
+}
+
+// Fail is a subcommand `application fail` -- Preserve process error conventions.
+// Flags:
+//
+//	kind: @1 Error kind.
+func Fail(kind string) error {
+	switch kind {
+	case "exit":
+		return &cmd.ErrExitCode{Code: 7}
+	case "usage-error":
+		return cmd.ErrUsage
+	case "print-help":
+		return cmd.ErrPrintHelp
+	default:
+		return fmt.Errorf("action failed")
+	}
+}
+
+// Save is a subcommand `application save` -- Write a positional output stream.
+// Flags:
+//
+//	out: @1 Output stream.
+func Save(out io.Writer) error { return management.Write(out) }
+
+// Pair is a subcommand `application pair` -- Preserve types with colliding package names.
+func Pair() (management.Name, errors.Name, error) { return "one", "two", nil }
+-- input/internal/interactive/interactive.go --
+package interactive
+
+import (
+	"fmt"
+	"io"
+
+	"example.com/structural/cmd/application/dispatch"
+	"example.com/structural/internal/management"
+)
+
+type Session struct {
+	Name  management.Name
+	Lists int
+}
+type Receiver struct {
+	Session *Session
+	Out     io.Writer
+}
+
+func (r *Receiver) SessionList(all bool) error {
+	r.Session.Lists++
+	_, err := fmt.Fprintf(r.Out, "embedded:list session=%s all=%t calls=%d\n", r.Session.Name, all, r.Session.Lists)
+	return err
+}
+func (r *Receiver) SessionSwitch(name management.Name) error { r.Session.Name = name; return nil }
+
+// Execute creates independent flag/provider/cleanup state for each invocation.
+// The application owns and may share the receiver and its session.
+func Execute(receiver interface{}, streams dispatch.CommandIO, args []string) error {
+	root, err := dispatch.NewRootWithOptions("application", "embedded", "none", "unknown", dispatch.RootOptions{
+		Dispatcher: receiver,
+		Context:    management.Context{Label: "embedded"},
+		IO:         streams,
+	})
+	if err != nil {
+		return err
+	}
+	return root.Execute(args)
+}
+
+func Demo() error {
+	r := &Receiver{Session: &Session{Name: "initial"}, Out: io.Discard}
+	var output stringWriter
+	r.Out = &output
+	streams := dispatch.CommandIO{Stdout: &output, Stderr: &output}
+	for _, args := range [][]string{{"session", "list", "--all"}, {"session", "switch", "work"}, {"session", "ls"}} {
+		if err := Execute(r, streams, args); err != nil {
+			return err
+		}
+	}
+	fmt.Print(string(output))
+	err := Execute(r, streams, []string{"history", "screen"})
+	if missing, ok := err.(*dispatch.ErrDispatcherMethodNotImplemented); ok {
+		// The shell could execute the original argv externally here. This fixture
+		// reports that decision; the generator never starts another process.
+		fmt.Printf("external decision: %s (%s)\n", missing.Command, missing.Method)
+		return nil
+	}
+	return err
+}
+
+type stringWriter string
+
+func (s *stringWriter) Write(p []byte) (int, error) { *s += stringWriter(p); return len(p), nil }
+-- input/internal/interactive/interactive_test.go --
+package interactive
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"example.com/structural/cmd"
+	"example.com/structural/cmd/application/dispatch"
+	"example.com/structural/internal/management"
+	other "example.com/structural/internal/other"
+)
+
+type fullReceiver struct {
+	*Receiver
+	Writes  int
+	LastOut io.Writer
+}
+
+func (r *fullReceiver) Write(resource *management.Resource, out io.WriteCloser) error {
+	r.Writes++
+	r.LastOut = out
+	management.Events = append(management.Events, "action")
+	_, err := io.WriteString(out, "embedded:write\n")
+	return err
+}
+func (r *fullReceiver) Save(out io.Writer) error {
+	r.LastOut = out
+	_, err := io.WriteString(out, "embedded:save\n")
+	return err
+}
+func (*fullReceiver) Echo(words ...string) {
+	management.Events = append(management.Events, strings.Join(words, "/"))
+}
+func (*fullReceiver) Count(count management.Count) (management.Count, error) {
+	management.Events = append(management.Events, "count")
+	return count, nil
+}
+func (*fullReceiver) Root(context management.Context) {
+	if context.Label != "embedded" {
+		panic("constructor context lost")
+	}
+	management.Events = append(management.Events, "root")
+}
+
+func (*fullReceiver) ContextShow(context management.Context) {
+	management.Events = append(management.Events, "context:"+context.Label)
+}
+
+func (*fullReceiver) Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+	management.Events = append(management.Events, "inspect")
+	return struct{ Name management.Name }{Name: "embedded"}, management.Named{}, nil
+}
+func (*fullReceiver) Read(in io.ReadCloser) (string, error) {
+	data, err := io.ReadAll(in)
+	return string(data), err
+}
+func (*fullReceiver) Fail(kind string) error { return fmt.Errorf("receiver action failed") }
+
+func (*fullReceiver) Pair() (management.Name, other.Name, error) { return "one", "two", nil }
+
+type borrowed struct {
+	bytes.Buffer
+	Closed bool
+}
+
+func (b *borrowed) Close() error { b.Closed = true; return nil }
+
+func TestEmbedded(t *testing.T) {
+	var output bytes.Buffer
+	r := &Receiver{Session: &Session{Name: "initial"}, Out: &output}
+ management.Events=nil
+	streams := dispatch.CommandIO{Stdout: &output, Stderr: &output}
+	for _, args := range [][]string{{"session", "list", "--all"}, {"session", "switch", "work"}, {"session", "ls"}} {
+		if err := Execute(r, streams, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := output.String(); got != "embedded:list session=initial all=true calls=1\nembedded:list session=work all=false calls=2\n" {
+		t.Fatal(got)
+	}
+	if r.Session.Name != "work" || r.Session.Lists != 2 {
+		t.Fatal(r.Session)
+	}
+ if want:=[]string{"init:session","init:session","init:session"};!reflect.DeepEqual(management.Events,want){t.Fatal(management.Events)}
+ management.FailInitializer=true
+ initializationErr:=Execute(r,streams,[]string{"session","list"})
+ management.FailInitializer=false
+ var initializationMissing *dispatch.ErrDispatcherMethodNotImplemented
+ if initializationErr==nil||errors.As(initializationErr,&initializationMissing)||r.Session.Lists!=2{t.Fatalf("initializer failure: %v",initializationErr)}
+
+	for _, args := range [][]string{{"session", "switch"}, {"session", "list", "--bogus"}, {"session", "bogus"}} {
+		err := Execute(r, streams, args)
+		var missing *dispatch.ErrDispatcherMethodNotImplemented
+		if err == nil || errors.As(err, &missing) || !errors.Is(err, cmd.ErrUsage) {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	err := Execute(r, streams, []string{"history", "screen"})
+	var missing *dispatch.ErrDispatcherMethodNotImplemented
+	if !errors.As(err, &missing) || missing.Command != "application history screen" || missing.Method != "HistoryScreen" {
+		t.Fatalf("%#v", err)
+	}
+}
+
+func TestHelpAndRejectionsHaveNoBusinessEffects(t *testing.T) {
+	var output bytes.Buffer
+	streams := dispatch.CommandIO{Stdout: &output, Stderr: &output}
+	management.Events = nil
+	for _, args := range [][]string{{"help"}, {"help", "-deep"}, {"help", "session", "list"}, {"session", "list", "--help"}, {"session", "ls", "--help"}, {"session", "help", "-deep"}, {"write", "--out", filepath.Join(t.TempDir(), "help"), "--help"}, {"version"}} {
+		output.Reset()
+		if err := Execute(nil, streams, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+		if output.Len() == 0 {
+			t.Fatalf("%v: no help/version output", args)
+		}
+	}
+	if len(management.Events) != 0 {
+		t.Fatal(management.Events)
+	}
+	for _, args := range [][]string{{"write", "--out"}, {"count", "--count", "bad"}, {"session", "switch"}} {
+		var missing *dispatch.ErrDispatcherMethodNotImplemented
+		err := Execute(nil, streams, args)
+		if err == nil || errors.As(err, &missing) {
+			t.Fatalf("malformed argv became fallback: %v: %v", args, err)
+		}
+	}
+	target := filepath.Join(t.TempDir(), "untouched")
+	if err := os.WriteFile(target, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"write", "--out", target}, {"save", target}, {"session","list","--all"}} {
+		var missing *dispatch.ErrDispatcherMethodNotImplemented
+		if err := Execute(nil, streams, args); !errors.As(err, &missing) {
+			t.Fatalf("%v: %v", args, err)
+		}
+		data, err := os.ReadFile(target)
+		if err != nil || string(data) != "keep" {
+			t.Fatalf("resource opened on decline: %s %v", data, err)
+		}
+	}
+	if len(management.Events) != 0 {
+		t.Fatal(management.Events)
+	}
+}
+
+func TestLifecycleAndSignatures(t *testing.T) {
+	out := &borrowed{}
+	r := &fullReceiver{}
+	streams := dispatch.CommandIO{Stdout: out, Stderr: out}
+	for i := 0; i < 2; i++ {
+		management.Events = nil
+		if err := Execute(r, streams, []string{"write"}); err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{"open", "guard", "action", "close"}; !reflect.DeepEqual(management.Events, want) {
+			t.Fatalf("got %v want %v", management.Events, want)
+		}
+	}
+	input := &borrowed{}
+	input.WriteString("borrowed input")
+	streams.Stdin = input
+	if err := Execute(r, streams, []string{"read"}); err != nil {
+		t.Fatal(err)
+	}
+	if input.Closed {
+		t.Fatal("closed borrowed input")
+	}
+	var actionMissing *dispatch.ErrDispatcherMethodNotImplemented
+	if err := Execute(r, streams, []string{"fail", "action"}); err == nil || errors.As(err, &actionMissing) || !strings.Contains(err.Error(), "receiver action failed") {
+		t.Fatalf("action failure: %v", err)
+	}
+	if out.Closed || r.Writes != 2 {
+		t.Fatalf("borrowed closed=%t writes=%d", out.Closed, r.Writes)
+	}
+	management.FailProvider = true
+	management.Events = nil
+	err := Execute(r, streams, []string{"write"})
+	management.FailProvider = false
+	var missing *dispatch.ErrDispatcherMethodNotImplemented
+	if err == nil || errors.As(err, &missing) || !reflect.DeepEqual(management.Events, []string{"open"}) {
+		t.Fatalf("provider error: %v %v", err, management.Events)
+	}
+	management.FailGuard = true
+	management.Events = nil
+	err = Execute(r, streams, []string{"write"})
+	management.FailGuard = false
+	if err == nil || errors.As(err, &missing) || !reflect.DeepEqual(management.Events, []string{"open", "guard", "close"}) {
+		t.Fatalf("guard error: %v %v", err, management.Events)
+	}
+	management.Events = nil
+	for _, args := range [][]string{{"echo", "one", "two"}, {"count", "--count", "3"}, {}, {"run"}, {"context", "show"}, {"inspect"}} {
+		if err := Execute(r, streams, args); err != nil {
+			t.Fatalf("%v: %v", args, err)
+		}
+	}
+	if want := []string{"one/two", "count", "root", "root", "context:embedded", "inspect"}; !reflect.DeepEqual(management.Events, want) {
+		t.Fatal(management.Events)
+	}
+	if err := Execute(r, streams, []string{"pair"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"write", "--out", filepath.Join(t.TempDir(), "owned")}, {"save", filepath.Join(t.TempDir(), "owned")}} {
+		if err := Execute(r, streams, args); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := r.LastOut.Write([]byte("after cleanup")); !errors.Is(err, os.ErrClosed) {
+			t.Fatalf("owned file remains open: %v", err)
+		}
+	}
+
+}
+-- input/internal/management/management.go --
+package management
+
+import (
+	"fmt"
+	"io"
+	"strconv"
+)
+
+type Named struct{}
+
+func (Named) Name() Name { return "named" }
+
+type Context struct{ Label string }
+
+type Name string
+
+func ParseName(s string) (Name, error) {
+	if s == "" {
+		return "", fmt.Errorf("empty session name")
+	}
+	return Name(s), nil
+}
+
+type Count int
+
+func ParseCount(s string) (Count, error) { n, err := strconv.Atoi(s); return Count(n), err }
+
+var Events []string
+var FailProvider, FailGuard, FailInitializer bool
+
+func InitializeSession() error {
+ Events=append(Events,"init:session")
+ if FailInitializer {return fmt.Errorf("initializer failed")}
+ return nil
+}
+
+type Resource struct{}
+
+func (*Resource) Close() error { Events = append(Events, "close"); return nil }
+func Open() (*Resource, error) {
+	Events = append(Events, "open")
+	if FailProvider {
+		return nil, fmt.Errorf("provider failed")
+	}
+	return &Resource{}, nil
+}
+func Guard(resource *Resource) error {
+	Events = append(Events, "guard")
+	if FailGuard {
+		return fmt.Errorf("guard failed")
+	}
+	return nil
+}
+func List(all bool)             { fmt.Printf("standalone:list all=%t\n", all) }
+func Switch(name Name)          { fmt.Printf("standalone:switch %s\n", name) }
+func Write(out io.Writer) error { _, err := fmt.Fprintln(out, "standalone:write"); return err }
+-- input/internal/other/other.go --
+package errors
+
+type Name string
+-- expected/cmd/AGENTS.md --
+<!-- Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT. -->
+All code under /cmd is generated code, do not place files here.
+
+# Go Subcommand Information
+
+Go Subcommand (`gosubc`) generates subcommand code for command-line interfaces (CLIs) in Go from source code comments.
+
+## Key Features
+
+- **Convention over Configuration:** Define your CLI structure with simple, intuitive code comments.
+- **Zero Dependencies:** The generated code is self-contained and doesn't require any external libraries.
+- **Automatic Code Generation:** `gosubc` parses your Go files and generates a complete, ready-to-use CLI.
+
+## Regeneration
+
+Use the repository's documented, pinned generation command. Do not use an unpinned `@latest` invocation for reproducible generated output.
+
+
+## How it works
+
+1.  **Define Your Commands**: Create a Go file and define a function that will serve as your command. Add a comment above the function.
+2.  **Generate**: Run `gosubc generate` (or via `go generate`).
+3.  **Result**: `gosubc` creates a `cmd/<app-name>` directory containing the generated CLI code.
+
+## Comment Syntax
+
+### Command Definition
+
+```go
+// FuncName is a subcommand 'root-cmd parent child'
+func FuncName() {}
+```
+
+### Flags
+
+Use a `Flags:` block or inline comments. Adhere to Go formatting.
+
+```go
+// FuncName is a subcommand 'root-cmd parent child'
+//
+// Flags:
+//
+//	username:  --username -u (default: "guest") The user to greet
+//	count:     --count -c    (default: 1)       Number of times
+func FuncName(username string, count int) {}
+```
+
+### Positional Arguments
+
+Map positional arguments using `@N`.
+
+```go
+// Greet is a subcommand 'app greet'
+//
+// Flags:
+//
+//	name: @1 The name to greet
+func Greet(name string) {}
+```
+
+### Variadic Arguments
+
+Map remaining arguments using `...`.
+
+```go
+// Process is a subcommand 'app process'
+//
+// Flags:
+//
+//	files: ... List of files
+func Process(files ...string) {}
+```
+
+## Important Note
+
+Do not edit files in this directory directly if you can avoid it. They are overwritten on every generation. Modify the source code comments instead.
+-- expected/cmd/application/dispatch/context.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+)
+
+var _ Cmd = (*Context)(nil)
+
+type Context struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataContext struct {
+	*Context
+	Recursive bool
+}
+
+func (c *Context) Usage() {
+	err := executeUsage(c.outputStderr(), "context_usage.txt", UsageDataContext{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Context) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Context) commandPath() string { return "application context" }
+
+func (c *Context) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "context_usage.txt", UsageDataContext{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Context) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+		c.Usage()
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Context(management.Context) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application context", Method: "Context"}
+	}
+
+	dispatcher.Context(c.context)
+
+	return nil
+}
+
+func (c *RootCmd) NewContext() *Context {
+	set := flag.NewFlagSet("context", flag.ContinueOnError)
+	v := &Context{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return v.NewContextShow() })
+		v.SubCommands["show"] = subCmd
+
+	}
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := v.SubCommands[target[0]]; ok && target[0] != "help" && target[0] != "usage" {
+						nextArgs := append([]string{"help"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					v.Usage()
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := v.SubCommands[target[0]]; ok && target[0] != "help" && target[0] != "usage" {
+						nextArgs := append([]string{"usage"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					v.Usage()
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/context_show.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+)
+
+var _ Cmd = (*ContextShow)(nil)
+
+type ContextShow struct {
+	*Context
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataContextShow struct {
+	*ContextShow
+	Recursive bool
+}
+
+func (c *ContextShow) Usage() {
+	err := executeUsage(c.outputStderr(), "show_usage.txt", UsageDataContextShow{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *ContextShow) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *ContextShow) commandPath() string { return "application context show" }
+
+func (c *ContextShow) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "show_usage.txt", UsageDataContextShow{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *ContextShow) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ ContextShow(management.Context) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application context show", Method: "ContextShow"}
+	}
+
+	dispatcher.ContextShow(c.context)
+
+	return nil
+}
+
+func (c *Context) NewContextShow() *ContextShow {
+	set := flag.NewFlagSet("show", flag.ContinueOnError)
+	v := &ContextShow{
+		Context:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/count.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+)
+
+var _ Cmd = (*Count)(nil)
+
+type Count struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	count       management.Count
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataCount struct {
+	*Count
+	Recursive bool
+}
+
+func (c *Count) Usage() {
+	err := executeUsage(c.outputStderr(), "count_usage.txt", UsageDataCount{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Count) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Count) commandPath() string { return "application count" }
+
+func (c *Count) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "count_usage.txt", UsageDataCount{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Count) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+
+			case "count":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				v, err := management.ParseCount(value)
+				if err != nil {
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid example.com/structural/internal/management.Count value for flag %s: %s", name, value)
+				}
+				c.count = management.Count(v)
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Count(management.Count) (management.Count, error)
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application count", Method: "Count"}
+	}
+
+	_, actionErr := dispatcher.Count(c.count)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("count failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewCount() *Count {
+	set := flag.NewFlagSet("count", flag.ContinueOnError)
+	v := &Count{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+
+	set.Func("count", "Count value.", func(s string) error {
+		parsed, err := management.ParseCount(s)
+		if err != nil {
+			return err
+		}
+		v.count = management.Count(parsed)
+		return nil
+	})
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/echo.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*Echo)(nil)
+
+type Echo struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	words       []string
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataEcho struct {
+	*Echo
+	Recursive bool
+}
+
+func (c *Echo) Usage() {
+	err := executeUsage(c.outputStderr(), "echo_usage.txt", UsageDataEcho{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Echo) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Echo) commandPath() string { return "application echo" }
+
+func (c *Echo) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "echo_usage.txt", UsageDataEcho{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Echo) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	// Handle vararg words
+	{
+		varArgStart := 0
+		if varArgStart > len(remainingArgs) {
+			varArgStart = len(remainingArgs)
+		}
+		varArgs := remainingArgs[varArgStart:]
+		c.words = varArgs
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Echo(...string) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application echo", Method: "Echo"}
+	}
+
+	dispatcher.Echo(c.words...)
+
+	return nil
+}
+
+func (c *RootCmd) NewEcho() *Echo {
+	set := flag.NewFlagSet("echo", flag.ContinueOnError)
+	v := &Echo{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/fail.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*Fail)(nil)
+
+type Fail struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	kind        string
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataFail struct {
+	*Fail
+	Recursive bool
+}
+
+func (c *Fail) Usage() {
+	err := executeUsage(c.outputStderr(), "fail_usage.txt", UsageDataFail{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Fail) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Fail) commandPath() string { return "application fail" }
+
+func (c *Fail) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "fail_usage.txt", UsageDataFail{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Fail) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) < 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
+	}
+	// Handle positional argument kind
+	{
+		argIndex := 0
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			c.kind = argVal
+		} else {
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Fail(string) error })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application fail", Method: "Fail"}
+	}
+
+	actionErr := dispatcher.Fail(c.kind)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("fail failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewFail() *Fail {
+	set := flag.NewFlagSet("fail", flag.ContinueOnError)
+	v := &Fail{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/flag_helpers.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"example.com/structural/cmd"
+)
+
+func newUsageError(path string, kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return &cmd.UsageError{CommandPath: path, Flag: flag, Kind: kind, Err: cause, Message: fmt.Sprintf(format, args...)}
+}
+
+// parseGoFlags retains flag.FlagSet's grammar and value implementations while
+// classifying failures at their source, before human-readable messages exist.
+func parseGoFlags(fs *flag.FlagSet, args []string, path string) ([]string, bool, error) {
+	for len(args) > 0 {
+		arg := args[0]
+		if len(arg) < 2 || arg[0] != '-' {
+			return args, false, nil
+		}
+		if arg == "--" {
+			return args[1:], true, nil
+		}
+		name := arg[1:]
+		if name[0] == '-' {
+			name = name[1:]
+		}
+		if name == "" || name[0] == '-' || name[0] == '=' {
+			return nil, false, newUsageError(path, cmd.UsageInvalidArguments, "", nil, "bad flag syntax: %s", arg)
+		}
+		args = args[1:]
+		value, hasValue := "", false
+		if index := strings.IndexByte(name, '='); index >= 0 {
+			name, value, hasValue = name[:index], name[index+1:], true
+		}
+		f := fs.Lookup(name)
+		if f == nil {
+			if name == "help" || name == "h" {
+				fs.Usage()
+				return nil, false, flag.ErrHelp
+			}
+			return nil, false, newUsageError(path, cmd.UsageUnknownFlag, name, nil, "flag provided but not defined: -%s", name)
+		}
+		boolean, isBoolean := f.Value.(interface{ IsBoolFlag() bool })
+		isBoolean = isBoolean && boolean.IsBoolFlag()
+		if isBoolean && !hasValue {
+			value = "true"
+		} else if !hasValue {
+			if len(args) == 0 {
+				return nil, false, newUsageError(path, cmd.UsageMissingFlagValue, name, nil, "flag needs an argument: -%s", name)
+			}
+			value, args = args[0], args[1:]
+		}
+		if err := fs.Set(name, value); err != nil {
+			if custom, ok := f.Value.(*goFlagCustomValue); ok && custom.rawError {
+				return nil, false, err
+			}
+			if isBoolean {
+				if !hasValue {
+					return nil, false, newUsageError(path, cmd.UsageInvalidValue, name, err, "invalid boolean flag %s: %v", name, err)
+				}
+				return nil, false, newUsageError(path, cmd.UsageInvalidValue, name, err, "invalid boolean value %q for -%s: %v", value, name, err)
+			}
+			return nil, false, newUsageError(path, cmd.UsageInvalidValue, name, err, "invalid value %q for flag -%s: %v", value, name, err)
+		}
+	}
+	return nil, false, nil
+}
+
+type StringSlice []string
+
+func (s *StringSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("[%s]", strings.Join(*s, ", "))
+}
+
+func (s *StringSlice) Set(value string) error {
+	*s = append(*s, value)
+	return nil
+}
+
+type IntSlice []int
+
+func (s *IntSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *IntSlice) Set(value string) error {
+	i, err := strconv.Atoi(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, i)
+	return nil
+}
+
+type Int64Slice []int64
+
+func (s *Int64Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Int64Slice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, i)
+	return nil
+}
+
+type Int32Slice []int32
+
+func (s *Int32Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Int32Slice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 32)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, int32(i))
+	return nil
+}
+
+type Int16Slice []int16
+
+func (s *Int16Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Int16Slice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 16)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, int16(i))
+	return nil
+}
+
+type Int8Slice []int8
+
+func (s *Int8Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Int8Slice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 8)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, int8(i))
+	return nil
+}
+
+type UintSlice []uint
+
+func (s *UintSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *UintSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, strconv.IntSize) // uint can be 32 or 64 bit, but 64 covers both
+	if err != nil {
+		return err
+	}
+	*s = append(*s, uint(i))
+	return nil
+}
+
+type Uint64Slice []uint64
+
+func (s *Uint64Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Uint64Slice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, i)
+	return nil
+}
+
+type Uint32Slice []uint32
+
+func (s *Uint32Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Uint32Slice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, uint32(i))
+	return nil
+}
+
+type Uint16Slice []uint16
+
+func (s *Uint16Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Uint16Slice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, uint16(i))
+	return nil
+}
+
+type Uint8Slice []uint8
+
+func (s *Uint8Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Uint8Slice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 8)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, uint8(i))
+	return nil
+}
+
+type Float64Slice []float64
+
+func (s *Float64Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Float64Slice) Set(value string) error {
+	f, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, f)
+	return nil
+}
+
+type Float32Slice []float32
+
+func (s *Float32Slice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *Float32Slice) Set(value string) error {
+	f, err := strconv.ParseFloat(value, 32)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, float32(f))
+	return nil
+}
+
+type BoolSlice []bool
+
+func (s *BoolSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *BoolSlice) Set(value string) error {
+	b, err := strconv.ParseBool(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, b)
+	return nil
+}
+
+func (s *BoolSlice) IsBoolFlag() bool {
+	return true
+}
+
+type DurationSlice []time.Duration
+
+func (s *DurationSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	return fmt.Sprintf("%v", *s)
+}
+
+func (s *DurationSlice) Set(value string) error {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, d)
+	return nil
+}
+
+type StringPointerSlice []*string
+
+func (s *StringPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, *p)
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *StringPointerSlice) Set(value string) error {
+	val := value
+	*s = append(*s, &val)
+	return nil
+}
+
+type IntPointerSlice []*int
+
+func (s *IntPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *IntPointerSlice) Set(value string) error {
+	i, err := strconv.Atoi(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &i)
+	return nil
+}
+
+type Int64PointerSlice []*int64
+
+func (s *Int64PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Int64PointerSlice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &i)
+	return nil
+}
+
+type Int32PointerSlice []*int32
+
+func (s *Int32PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Int32PointerSlice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 32)
+	if err != nil {
+		return err
+	}
+	v := int32(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Int16PointerSlice []*int16
+
+func (s *Int16PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Int16PointerSlice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 16)
+	if err != nil {
+		return err
+	}
+	v := int16(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Int8PointerSlice []*int8
+
+func (s *Int8PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Int8PointerSlice) Set(value string) error {
+	i, err := strconv.ParseInt(value, 10, 8)
+	if err != nil {
+		return err
+	}
+	v := int8(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type UintPointerSlice []*uint
+
+func (s *UintPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *UintPointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, strconv.IntSize)
+	if err != nil {
+		return err
+	}
+	v := uint(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Uint64PointerSlice []*uint64
+
+func (s *Uint64PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Uint64PointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &i)
+	return nil
+}
+
+type Uint32PointerSlice []*uint32
+
+func (s *Uint32PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Uint32PointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
+		return err
+	}
+	v := uint32(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Uint16PointerSlice []*uint16
+
+func (s *Uint16PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Uint16PointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 16)
+	if err != nil {
+		return err
+	}
+	v := uint16(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Uint8PointerSlice []*uint8
+
+func (s *Uint8PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%d", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Uint8PointerSlice) Set(value string) error {
+	i, err := strconv.ParseUint(value, 10, 8)
+	if err != nil {
+		return err
+	}
+	v := uint8(i)
+	*s = append(*s, &v)
+	return nil
+}
+
+type Float64PointerSlice []*float64
+
+func (s *Float64PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%v", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Float64PointerSlice) Set(value string) error {
+	f, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &f)
+	return nil
+}
+
+type Float32PointerSlice []*float32
+
+func (s *Float32PointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%v", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *Float32PointerSlice) Set(value string) error {
+	f, err := strconv.ParseFloat(value, 32)
+	if err != nil {
+		return err
+	}
+	v := float32(f)
+	*s = append(*s, &v)
+	return nil
+}
+
+type BoolPointerSlice []*bool
+
+func (s *BoolPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%v", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *BoolPointerSlice) Set(value string) error {
+	b, err := strconv.ParseBool(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &b)
+	return nil
+}
+
+func (s *BoolPointerSlice) IsBoolFlag() bool {
+	return true
+}
+
+type DurationPointerSlice []*time.Duration
+
+func (s *DurationPointerSlice) String() string {
+	if s == nil {
+		return "[]"
+	}
+	var parts []string
+	for _, p := range *s {
+		if p != nil {
+			parts = append(parts, fmt.Sprintf("%v", *p))
+		} else {
+			parts = append(parts, "<nil>")
+		}
+	}
+	return fmt.Sprintf("[%s]", strings.Join(parts, ", "))
+}
+
+func (s *DurationPointerSlice) Set(value string) error {
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return err
+	}
+	*s = append(*s, &d)
+	return nil
+}
+
+type goFlagCustomValue struct {
+	set      func(string) error
+	rawError bool
+}
+
+func (v *goFlagCustomValue) Set(s string) error {
+	return v.set(s)
+}
+
+func (v *goFlagCustomValue) String() string {
+	return ""
+}
+
+type goFlagBoolCustomValue struct {
+	set func(string) error
+}
+
+func (v *goFlagBoolCustomValue) Set(s string) error {
+	return v.set(s)
+}
+
+func (v *goFlagBoolCustomValue) String() string {
+	return ""
+}
+
+func (v *goFlagBoolCustomValue) IsBoolFlag() bool {
+	return true
+}
+
+func goFlagCustom(set func(string) error, isBool bool) flag.Value {
+	if isBool {
+		return &goFlagBoolCustomValue{set: set}
+	}
+	return &goFlagCustomValue{set: set}
+}
+
+func goFlagIO(set func(string) error) flag.Value {
+	return &goFlagCustomValue{set: set, rawError: true}
+}
+-- expected/cmd/application/dispatch/history.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*History)(nil)
+
+type History struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataHistory struct {
+	*History
+	Recursive bool
+}
+
+func (c *History) Usage() {
+	err := executeUsage(c.outputStderr(), "history_usage.txt", UsageDataHistory{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *History) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *History) commandPath() string { return "application history" }
+
+func (c *History) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "history_usage.txt", UsageDataHistory{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *History) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+
+	c.Usage()
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewHistory() *History {
+	set := flag.NewFlagSet("history", flag.ContinueOnError)
+	v := &History{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return v.NewHistoryScreen() })
+		v.SubCommands["screen"] = subCmd
+
+	}
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := v.SubCommands[target[0]]; ok && target[0] != "help" && target[0] != "usage" {
+						nextArgs := append([]string{"help"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					v.Usage()
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := v.SubCommands[target[0]]; ok && target[0] != "help" && target[0] != "usage" {
+						nextArgs := append([]string{"usage"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					v.Usage()
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/history_screen.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*HistoryScreen)(nil)
+
+type HistoryScreen struct {
+	*History
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataHistoryScreen struct {
+	*HistoryScreen
+	Recursive bool
+}
+
+func (c *HistoryScreen) Usage() {
+	err := executeUsage(c.outputStderr(), "screen_usage.txt", UsageDataHistoryScreen{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *HistoryScreen) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *HistoryScreen) commandPath() string { return "application history screen" }
+
+func (c *HistoryScreen) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "screen_usage.txt", UsageDataHistoryScreen{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *HistoryScreen) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ HistoryScreen() })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application history screen", Method: "HistoryScreen"}
+	}
+
+	dispatcher.HistoryScreen()
+
+	return nil
+}
+
+func (c *History) NewHistoryScreen() *HistoryScreen {
+	set := flag.NewFlagSet("screen", flag.ContinueOnError)
+	v := &HistoryScreen{
+		History:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/inspect.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+)
+
+var _ Cmd = (*Inspect)(nil)
+
+type Inspect struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataInspect struct {
+	*Inspect
+	Recursive bool
+}
+
+func (c *Inspect) Usage() {
+	err := executeUsage(c.outputStderr(), "inspect_usage.txt", UsageDataInspect{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Inspect) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Inspect) commandPath() string { return "application inspect" }
+
+func (c *Inspect) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "inspect_usage.txt", UsageDataInspect{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Inspect) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Inspect() (struct {
+			Name management.Name
+		}, interface {
+			Name() management.Name
+		}, error)
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application inspect", Method: "Inspect"}
+	}
+
+	_, _, actionErr := dispatcher.Inspect()
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("inspect failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewInspect() *Inspect {
+	set := flag.NewFlagSet("inspect", flag.ContinueOnError)
+	v := &Inspect{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/pair.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+	errors_2 "example.com/structural/internal/other"
+)
+
+var _ Cmd = (*Pair)(nil)
+
+type Pair struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataPair struct {
+	*Pair
+	Recursive bool
+}
+
+func (c *Pair) Usage() {
+	err := executeUsage(c.outputStderr(), "pair_usage.txt", UsageDataPair{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Pair) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Pair) commandPath() string { return "application pair" }
+
+func (c *Pair) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "pair_usage.txt", UsageDataPair{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Pair) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Pair() (management.Name, errors_2.Name, error)
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application pair", Method: "Pair"}
+	}
+
+	_, _, actionErr := dispatcher.Pair()
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("pair failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewPair() *Pair {
+	set := flag.NewFlagSet("pair", flag.ContinueOnError)
+	v := &Pair{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/read.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*Read)(nil)
+
+type Read struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	in          io.ReadCloser
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataRead struct {
+	*Read
+	Recursive bool
+}
+
+func (c *Read) Usage() {
+	err := executeUsage(c.outputStderr(), "read_usage.txt", UsageDataRead{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Read) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Read) commandPath() string { return "application read" }
+
+func (c *Read) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "read_usage.txt", UsageDataRead{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Read) Execute(args []string) (err error) {
+	var cleanups []func() error
+	defer func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cerr := cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+	}()
+	var stagedIO []func() error
+	var remainingArgs []string
+	seenFlags := make(map[string]bool)
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+
+			case "in":
+				seenFlags["in"] = true
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				ioVal := value
+				stagedIO = append(stagedIO, func() error {
+					if ioVal == "-" {
+						c.in = io.NopCloser(c.inputStdin())
+					} else {
+						f, err := generatedOpenReader(ioVal)
+						if err != nil {
+							return err
+						}
+						cleanups = append(cleanups, f.Close)
+						c.in = f
+					}
+					return nil
+				})
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Read(io.ReadCloser) (string, error)
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application read", Method: "Read"}
+	}
+	for _, fn := range stagedIO {
+		if err := fn(); err != nil {
+			return err
+		}
+	}
+
+	if !seenFlags["in"] {
+		if "-" == "-" {
+			c.in = io.NopCloser(c.inputStdin())
+		} else {
+			f, err := generatedOpenReader("-")
+			if err != nil {
+				return err
+			}
+			cleanups = append(cleanups, f.Close)
+			c.in = f
+		}
+	}
+
+	_, actionErr := dispatcher.Read(c.in)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("read failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewRead() *Read {
+	set := flag.NewFlagSet("read", flag.ContinueOnError)
+	v := &Read{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+
+	set.Func("in", "Input stream.", func(s string) error {
+		// Parsed manually in Execute
+		return nil
+	})
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/root.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+
+	"example.com/structural/cmd"
+	"example.com/structural/cmd/application/templates"
+	"example.com/structural/internal/management"
+)
+
+var generatedOpenReader = func(name string) (io.ReadCloser, error) {
+	return os.Open(name)
+}
+
+var generatedOpenWriter = func(name string) (io.WriteCloser, error) {
+	return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666)
+}
+
+type nopWriteCloser struct {
+	io.Writer
+}
+
+func (nopWriteCloser) Close() error { return nil }
+
+func toWriteCloser(w io.Writer) io.WriteCloser {
+	return nopWriteCloser{w}
+}
+
+type Cmd interface {
+	Execute(args []string) error
+	Usage()
+}
+
+type InternalCommand struct {
+	Exec      func(args []string) error
+	UsageFunc func()
+}
+
+func (c *InternalCommand) Execute(args []string) error {
+	return c.Exec(args)
+}
+
+func (c *InternalCommand) Usage() {
+	c.UsageFunc()
+}
+
+func NewLazyCommand(f func() Cmd) func() Cmd {
+	var once sync.Once
+	var cmd Cmd
+	return func() Cmd {
+		once.Do(func() {
+			cmd = f()
+		})
+		return cmd
+	}
+}
+
+type UserError struct {
+	Err error
+	Msg string
+}
+
+func (e *UserError) Error() string {
+	if e.Err != nil {
+		return fmt.Sprintf("%s: %v", e.Msg, e.Err)
+	}
+	return e.Msg
+}
+
+func NewUserError(err error, msg string) *UserError {
+	return &UserError{Err: err, Msg: msg}
+}
+
+func executeUsage(out io.Writer, templateName string, data any) error {
+	return templates.GetTemplates().ExecuteTemplate(out, templateName, data)
+}
+
+// ErrDispatcherMethodNotImplemented means the selected action was declined
+// before providers, guards, or generated resource acquisition. Custom parsers
+// must be side-effect free if the caller intends to replay argv externally.
+type ErrDispatcherMethodNotImplemented struct{ Command, Method string }
+
+func (e *ErrDispatcherMethodNotImplemented) Error() string {
+	return fmt.Sprintf("command %s requires dispatcher method %s", e.Command, e.Method)
+}
+
+type RootCmd struct {
+	dispatcher interface{}
+	*flag.FlagSet
+	Commands map[string]func() Cmd
+	Version  string
+	Commit   string
+	Date     string
+	Stdin    io.Reader
+	Stdout   io.Writer
+	Stderr   io.Writer
+	context  management.Context
+
+	cleanups  []func() error
+	cleanupMu sync.Mutex
+	resets    []func()
+}
+
+func (c *RootCmd) registerCleanup(fn func() error) {
+	c.cleanupMu.Lock()
+	defer c.cleanupMu.Unlock()
+	c.cleanups = append(c.cleanups, fn)
+}
+
+func (c *RootCmd) registerReset(fn func()) {
+	c.cleanupMu.Lock()
+	defer c.cleanupMu.Unlock()
+	c.resets = append(c.resets, fn)
+}
+
+func (c *RootCmd) outputStdout() io.Writer {
+	if c != nil && c.Stdout != nil {
+		return c.Stdout
+	}
+	return os.Stdout
+}
+
+func (c *RootCmd) outputStderr() io.Writer {
+	if c != nil && c.Stderr != nil {
+		return c.Stderr
+	}
+	return os.Stderr
+}
+
+func (c *RootCmd) inputStdin() io.Reader {
+	if c != nil && c.Stdin != nil {
+		return c.Stdin
+	}
+	return os.Stdin
+}
+
+type CommandIO struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+type RootOptions struct {
+	// Dispatcher may be nil for help or a partial structural action receiver.
+	Dispatcher interface{}
+	IO         CommandIO
+	Context    management.Context
+}
+
+func (c *RootCmd) Usage() {
+	err := executeUsage(c.outputStderr(), "application_usage.txt", UsageDataRootCmd{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *RootCmd) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *RootCmd) commandPath() string { return "application" }
+
+func (c *RootCmd) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "application_usage.txt", UsageDataRootCmd{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+type UsageDataRootCmd struct {
+	*RootCmd
+	Recursive bool
+}
+
+// NewRoot retains the default no-options constructor contract. Call
+// NewRootWithOptions when supplying invocation streams or options, or
+// NewRootWithContext when the application owns typed root context.
+func NewRoot(name, version, commit, date string) (*RootCmd, error) {
+	return NewRootWithOptions(name, version, commit, date, RootOptions{})
+}
+func NewRootWithContext(name, version, commit, date string, context management.Context) (*RootCmd, error) {
+	return NewRootWithOptions(name, version, commit, date, RootOptions{
+		Context: context,
+	})
+}
+
+func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*RootCmd, error) {
+	c := &RootCmd{
+		dispatcher: opts.Dispatcher,
+		FlagSet:    flag.NewFlagSet(name, flag.ExitOnError),
+		Commands:   make(map[string]func() Cmd),
+		Version:    version,
+		Commit:     commit,
+		Date:       date,
+		Stdin:      opts.IO.Stdin,
+		Stdout:     opts.IO.Stdout,
+		Stderr:     opts.IO.Stderr,
+		context:    opts.Context,
+	}
+	c.FlagSet.SetOutput(c.outputStderr())
+	c.FlagSet.Usage = c.Usage
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewContext() })
+		c.Commands["context"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewCount() })
+		c.Commands["count"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewEcho() })
+		c.Commands["echo"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewFail() })
+		c.Commands["fail"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewHistory() })
+		c.Commands["history"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewInspect() })
+		c.Commands["inspect"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewPair() })
+		c.Commands["pair"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewRead() })
+		c.Commands["read"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewRun() })
+		c.Commands["run"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewSave() })
+		c.Commands["save"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewSession() })
+		c.Commands["session"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewShell() })
+		c.Commands["shell"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return c.NewWrite() })
+		c.Commands["write"] = subCmd
+
+	}
+	c.Commands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := c.Commands[target[0]]; ok && target[0] != "help" && target[0] != "usage" && target[0] != "version" {
+						nextArgs := append([]string{"help"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					c.Usage()
+					return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					c.UsageRecursive()
+					return nil
+				}
+				c.Usage()
+				return nil
+			},
+			UsageFunc: c.Usage,
+		}
+	}
+	c.Commands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := c.Commands[target[0]]; ok && target[0] != "help" && target[0] != "usage" && target[0] != "version" {
+						nextArgs := append([]string{"usage"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					c.Usage()
+					return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					c.UsageRecursive()
+					return nil
+				}
+				c.Usage()
+				return nil
+			},
+			UsageFunc: c.Usage,
+		}
+	}
+	c.Commands["version"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				fmt.Fprintf(c.outputStdout(), "Version: %s\nCommit: %s\nDate: %s\n", c.Version, c.Commit, c.Date)
+				return nil
+			},
+			UsageFunc: func() {
+				fmt.Fprintf(c.outputStderr(), "Usage: %s version\n", os.Args[0])
+			},
+		}
+	}
+	return c, nil
+}
+
+func (c *RootCmd) Execute(args []string) (err error) {
+	defer func() {
+		c.cleanupMu.Lock()
+		defer c.cleanupMu.Unlock()
+		for i := len(c.cleanups) - 1; i >= 0; i-- {
+			if cerr := c.cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+		c.cleanups = nil
+		for _, reset := range c.resets {
+			reset()
+		}
+		c.resets = nil
+	}()
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage" || remainingArgs[0] == "version")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.Commands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+		c.Usage()
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.dispatcher.(interface{ Root(management.Context) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application", Method: "Root"}
+	}
+
+	dispatcher.Root(c.context)
+
+	return nil
+}
+-- expected/cmd/application/dispatch/run.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+)
+
+var _ Cmd = (*Run)(nil)
+
+type Run struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataRun struct {
+	*Run
+	Recursive bool
+}
+
+func (c *Run) Usage() {
+	err := executeUsage(c.outputStderr(), "run_usage.txt", UsageDataRun{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Run) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Run) commandPath() string { return "application run" }
+
+func (c *Run) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "run_usage.txt", UsageDataRun{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Run) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Root(management.Context) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application", Method: "Root"}
+	}
+
+	dispatcher.Root(c.context)
+
+	return nil
+}
+
+func (c *RootCmd) NewRun() *Run {
+	set := flag.NewFlagSet("run", flag.ContinueOnError)
+	v := &Run{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/save.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*Save)(nil)
+
+type Save struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	out         io.Writer
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataSave struct {
+	*Save
+	Recursive bool
+}
+
+func (c *Save) Usage() {
+	err := executeUsage(c.outputStderr(), "save_usage.txt", UsageDataSave{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Save) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Save) commandPath() string { return "application save" }
+
+func (c *Save) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "save_usage.txt", UsageDataSave{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Save) Execute(args []string) (err error) {
+	var cleanups []func() error
+	defer func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cerr := cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+	}()
+	var stagedIO []func() error
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) < 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
+	}
+	// Handle positional argument out
+	{
+		argIndex := 0
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			{
+				ioArg := argVal
+				stagedIO = append(stagedIO, func() error {
+
+					if ioArg == "-" {
+						c.out = c.outputStdout()
+					} else {
+						f, err := generatedOpenWriter(ioArg)
+						if err != nil {
+							return err
+						}
+						cleanups = append(cleanups, f.Close)
+						c.out = f
+					}
+					return nil
+				})
+			}
+		} else {
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Save(io.Writer) error })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application save", Method: "Save"}
+	}
+	for _, fn := range stagedIO {
+		if err := fn(); err != nil {
+			return err
+		}
+	}
+
+	actionErr := dispatcher.Save(c.out)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("save failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewSave() *Save {
+	set := flag.NewFlagSet("save", flag.ContinueOnError)
+	v := &Save{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/session.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"flag"
+	"fmt"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*Session)(nil)
+
+type Session struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataSession struct {
+	*Session
+	Recursive bool
+}
+
+func (c *Session) Usage() {
+	err := executeUsage(c.outputStderr(), "session_usage.txt", UsageDataSession{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Session) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Session) commandPath() string { return "application session" }
+
+func (c *Session) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "session_usage.txt", UsageDataSession{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Session) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+
+	c.Usage()
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewSession() *Session {
+	set := flag.NewFlagSet("session", flag.ContinueOnError)
+	v := &Session{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return v.NewSessionList() })
+		v.SubCommands["list"] = subCmd
+
+		v.SubCommands["ls"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return v.NewSessionSwitch() })
+		v.SubCommands["switch"] = subCmd
+
+	}
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := v.SubCommands[target[0]]; ok && target[0] != "help" && target[0] != "usage" {
+						nextArgs := append([]string{"help"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					v.Usage()
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := v.SubCommands[target[0]]; ok && target[0] != "help" && target[0] != "usage" {
+						nextArgs := append([]string{"usage"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					v.Usage()
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/session_list.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+)
+
+var _ Cmd = (*SessionList)(nil)
+
+type SessionList struct {
+	*Session
+	Flags       *flag.FlagSet
+	all         bool
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataSessionList struct {
+	*SessionList
+	Recursive bool
+}
+
+func (c *SessionList) Usage() {
+	err := executeUsage(c.outputStderr(), "list_usage.txt", UsageDataSessionList{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *SessionList) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *SessionList) commandPath() string { return "application session list" }
+
+func (c *SessionList) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "list_usage.txt", UsageDataSessionList{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *SessionList) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+
+			case "all":
+				if hasValue {
+					b, err := strconv.ParseBool(value)
+					if err != nil {
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+					}
+					c.all = b
+				} else {
+					c.all = true
+				}
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ SessionList(bool) error })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application session list", Method: "SessionList"}
+	}
+
+	if err := management.InitializeSession(); err != nil {
+		return err
+	}
+
+	actionErr := dispatcher.SessionList(c.all)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("list failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *Session) NewSessionList() *SessionList {
+	set := flag.NewFlagSet("list", flag.ContinueOnError)
+	v := &SessionList{
+		Session:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+
+	set.BoolVar(&v.all, "all", false, "List all sessions.")
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/session_switch.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+)
+
+var _ Cmd = (*SessionSwitch)(nil)
+
+type SessionSwitch struct {
+	*Session
+	Flags       *flag.FlagSet
+	name        management.Name
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataSessionSwitch struct {
+	*SessionSwitch
+	Recursive bool
+}
+
+func (c *SessionSwitch) Usage() {
+	err := executeUsage(c.outputStderr(), "switch_usage.txt", UsageDataSessionSwitch{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *SessionSwitch) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *SessionSwitch) commandPath() string { return "application session switch" }
+
+func (c *SessionSwitch) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "switch_usage.txt", UsageDataSessionSwitch{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *SessionSwitch) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) < 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
+	}
+	// Handle positional argument name
+	{
+		argIndex := 0
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			v, err := management.ParseName(argVal)
+			if err != nil {
+				return c.usageError(cmd.UsageInvalidValue, "", err, "invalid example.com/structural/internal/management.Name argument for name at index %d: %s", argIndex, argVal)
+			}
+			c.name = management.Name(v)
+		} else {
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ SessionSwitch(management.Name) error })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application session switch", Method: "SessionSwitch"}
+	}
+
+	if err := management.InitializeSession(); err != nil {
+		return err
+	}
+
+	actionErr := dispatcher.SessionSwitch(c.name)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("switch failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *Session) NewSessionSwitch() *SessionSwitch {
+	set := flag.NewFlagSet("switch", flag.ContinueOnError)
+	v := &SessionSwitch{
+		Session:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/shell.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+
+	"example.com/structural/cmd"
+)
+
+var _ Cmd = (*Shell)(nil)
+
+type Shell struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	SubCommands map[string]func() Cmd
+}
+
+type UsageDataShell struct {
+	*Shell
+	Recursive bool
+}
+
+func (c *Shell) Usage() {
+	err := executeUsage(c.outputStderr(), "shell_usage.txt", UsageDataShell{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Shell) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Shell) commandPath() string { return "application shell" }
+
+func (c *Shell) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "shell_usage.txt", UsageDataShell{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Shell) Execute(args []string) (err error) {
+	var remainingArgs []string
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Shell() error })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application shell", Method: "Shell"}
+	}
+
+	actionErr := dispatcher.Shell()
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("shell failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewShell() *Shell {
+	set := flag.NewFlagSet("shell", flag.ContinueOnError)
+	v := &Shell{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatch/write.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package dispatch
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+
+	"example.com/structural/cmd"
+	"example.com/structural/internal/management"
+)
+
+var _ Cmd = (*Write)(nil)
+
+type Write struct {
+	*RootCmd
+	Flags       *flag.FlagSet
+	resource    *management.Resource
+	out         io.WriteCloser
+	SubCommands map[string]func() Cmd
+
+	openOnce sync.Once
+	open     *management.Resource
+	openErr  error
+}
+
+func (c *Write) Open() (*management.Resource, error) {
+	c.openOnce.Do(func() {
+		c.registerReset(func() {
+			c.openOnce = sync.Once{}
+			var zero *management.Resource
+			c.open = zero
+			c.openErr = nil
+		})
+		c.open, c.openErr = management.Open()
+		if c.openErr == nil {
+			if closer, ok := interface{}(c.open).(io.Closer); ok {
+				c.registerCleanup(closer.Close)
+			}
+		}
+	})
+	return c.open, c.openErr
+}
+
+type UsageDataWrite struct {
+	*Write
+	Recursive bool
+}
+
+func (c *Write) Usage() {
+	err := executeUsage(c.outputStderr(), "write_usage.txt", UsageDataWrite{c, false})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Write) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Write) commandPath() string { return "application write" }
+
+func (c *Write) UsageRecursive() {
+	err := executeUsage(c.outputStderr(), "write_usage.txt", UsageDataWrite{c, true})
+	if err != nil {
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
+	}
+}
+
+func (c *Write) Execute(args []string) (err error) {
+	var cleanups []func() error
+	defer func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cerr := cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
+		}
+	}()
+	var stagedIO []func() error
+	var remainingArgs []string
+	seenFlags := make(map[string]bool)
+	dashDashSeen := false
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			dashDashSeen = true
+			remainingArgs = append(remainingArgs, args[i+1:]...)
+			break
+		}
+		if strings.HasPrefix(arg, "--") {
+			if arg == "--help" {
+				c.Usage()
+				return nil
+			}
+			name := arg[2:]
+			value := ""
+			hasValue := false
+			if strings.Contains(name, "=") {
+				parts := strings.SplitN(name, "=", 2)
+				name = parts[0]
+				value = parts[1]
+				hasValue = true
+			}
+			_ = value
+			_ = hasValue
+			switch name {
+
+			case "out":
+				seenFlags["out"] = true
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				ioVal := value
+				stagedIO = append(stagedIO, func() error {
+					if ioVal == "-" {
+						c.out = toWriteCloser(c.outputStdout())
+					} else {
+						f, err := generatedOpenWriter(ioVal)
+						if err != nil {
+							return err
+						}
+						cleanups = append(cleanups, f.Close)
+						c.out = f
+					}
+					return nil
+				})
+			default:
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+			}
+		} else if strings.HasPrefix(arg, "-") && arg != "-" {
+			// Short flags
+			shorts := arg[1:]
+			for j := 0; j < len(shorts); j++ {
+				char := string(shorts[j])
+				if char == "h" {
+					c.Usage()
+					return nil
+				}
+				found := false
+
+				if !found {
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				}
+			}
+		} else {
+			remainingArgs = append(remainingArgs, args[i:]...)
+			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Write(*management.Resource, io.WriteCloser) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "application write", Method: "Write"}
+	}
+	for _, fn := range stagedIO {
+		if err := fn(); err != nil {
+			return err
+		}
+	}
+
+	if !seenFlags["out"] {
+		if "-" == "-" {
+			c.out = toWriteCloser(c.outputStdout())
+		} else {
+			f, err := generatedOpenWriter("-")
+			if err != nil {
+				return err
+			}
+			cleanups = append(cleanups, f.Close)
+			c.out = f
+		}
+	}
+	{
+		dep0, depErr0 := c.Open()
+		if depErr0 != nil {
+			return depErr0
+		}
+		if err := management.Guard(dep0); err != nil {
+			return err
+		}
+	}
+	{
+		v, err := c.Open()
+		if err != nil {
+			return fmt.Errorf("failed to provide resource: %w", err)
+		}
+		c.resource = v
+	}
+
+	actionErr := dispatcher.Write(c.resource, c.out)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("write failed: %w", actionErr)
+	}
+
+	return nil
+}
+
+func (c *RootCmd) NewWrite() *Write {
+	set := flag.NewFlagSet("write", flag.ContinueOnError)
+	v := &Write{
+		RootCmd:     c,
+		Flags:       set,
+		SubCommands: make(map[string]func() Cmd),
+	}
+	set.SetOutput(v.outputStderr())
+
+	set.Func("out", "Output stream.", func(s string) error {
+		// Parsed manually in Execute
+		return nil
+	})
+	set.Usage = v.Usage
+
+	v.SubCommands["help"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	v.SubCommands["usage"] = func() Cmd {
+		return &InternalCommand{
+			Exec: func(args []string) error {
+				if slices.Contains(args, "-deep") {
+					v.UsageRecursive()
+					return nil
+				}
+				v.Usage()
+				return nil
+			},
+			UsageFunc: v.Usage,
+		}
+	}
+	return v
+}
+-- expected/cmd/application/dispatcher.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package main
+
+import (
+	"io"
+
+	"example.com/structural/internal/cli"
+	"example.com/structural/internal/management"
+	errors "example.com/structural/internal/other"
+)
+
+// defaultDispatcher forwards standalone commands to their annotated actions.
+type defaultDispatcher struct{}
+
+func (defaultDispatcher) Root(arg0 management.Context) {
+	cli.Root(arg0)
+}
+
+func (defaultDispatcher) Context(arg0 management.Context) {
+	cli.Context(arg0)
+}
+
+func (defaultDispatcher) ContextShow(arg0 management.Context) {
+	cli.ShowContext(arg0)
+}
+
+func (defaultDispatcher) Count(arg0 management.Count) (management.Count, error) {
+	return cli.Count(arg0)
+}
+
+func (defaultDispatcher) Echo(arg0 ...string) {
+	cli.Echo(arg0...)
+}
+
+func (defaultDispatcher) Fail(arg0 string) error {
+	return cli.Fail(arg0)
+}
+
+func (defaultDispatcher) HistoryScreen() {
+	cli.History()
+}
+
+func (defaultDispatcher) Inspect() (struct{ Name management.Name }, interface{ Name() management.Name }, error) {
+	return cli.Inspect()
+}
+
+func (defaultDispatcher) Pair() (management.Name, errors.Name, error) {
+	return cli.Pair()
+}
+
+func (defaultDispatcher) Read(arg0 io.ReadCloser) (string, error) {
+	return cli.Read(arg0)
+}
+
+func (defaultDispatcher) Save(arg0 io.Writer) error {
+	return cli.Save(arg0)
+}
+
+func (defaultDispatcher) SessionList(arg0 bool) error {
+	return cli.List(arg0)
+}
+
+func (defaultDispatcher) SessionSwitch(arg0 management.Name) error {
+	return cli.Switch(arg0)
+}
+
+func (defaultDispatcher) Shell() error {
+	return cli.Shell()
+}
+
+func (defaultDispatcher) Write(arg0 *management.Resource, arg1 io.WriteCloser) error {
+	return cli.Write(arg0, arg1)
+}
+-- expected/cmd/application/main.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package main
+
+//go:generate sh -c "command -v gosubc >/dev/null 2>&1 && gosubc generate || go run github.com/arran4/go-subcommand/cmd/gosubc generate"
+
+import "os"
+
+// Provenance
+var (
+	GeneratorVersion = "(devel)"
+	GeneratedAt      = ""
+	ProjectCommit    = ""
+)
+
+func main() {
+	os.Exit(generatedRun(os.Args[1:], os.Stderr))
+}
+-- expected/cmd/application/process.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+
+	"example.com/structural/cmd"
+	dispatch "example.com/structural/cmd/application/dispatch"
+)
+
+var (
+	version = "dev"
+	commit  = "none"
+	date    = "unknown"
+)
+
+func generatedRun(args []string, stderr io.Writer) int {
+	return generatedRunWithStreams(args, nil, stderr)
+}
+
+func generatedRunWithStreams(args []string, stdout, stderr io.Writer) int {
+	return generatedRunWithIO(args, nil, stdout, stderr)
+}
+
+func generatedRunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	root, err := dispatch.NewRootWithOptions("application", version, commit, date, dispatch.RootOptions{
+		Dispatcher: defaultDispatcher{},
+		IO: dispatch.CommandIO{
+			Stdin:  stdin,
+			Stdout: stdout,
+			Stderr: stderr,
+		},
+	})
+	if err == nil {
+		err = root.Execute(args)
+	}
+	outErr := stderr
+
+	generatedRenderError(outErr, err)
+	return generatedExitCode(err)
+}
+
+// Explicit statuses take precedence over category defaults and the fallback.
+// All ordinary failures retain the historical status 1.
+func generatedExitCode(err error) int {
+	if err == nil {
+		return 0
+	}
+	var exit *cmd.ErrExitCode
+	if errors.As(err, &exit) {
+		return exit.Code
+	}
+	if errors.Is(err, cmd.ErrUsage) {
+		return 1
+	}
+	return 1
+}
+
+func generatedRenderError(stderr io.Writer, err error) {
+	if err == nil {
+		return
+	}
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	var exit *cmd.ErrExitCode
+	if errors.As(err, &exit) {
+		if exit.Err == nil {
+			return
+		}
+		err = exit.Err
+	}
+	fmt.Fprintf(stderr, "Error: %v\n", err)
+}
+-- expected/cmd/application/templates/application_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application <subcommand>
+
+Application management.
+
+Subcommands:
+{{ $maxSize := 7 }}{{ if .Recursive }}{{ $maxSize = 14 }}{{ end }}
+    {{formatHelpRow $maxSize "context" "Context commands."}}
+{{- if .Recursive}}
+    {{formatHelpRow $maxSize "context show" "Show inherited context."}}
+{{- end}}
+    {{formatHelpRow $maxSize "count" "Preserve named argument and return types."}}
+    {{formatHelpRow $maxSize "echo" "Echo words."}}
+    {{formatHelpRow $maxSize "fail" "Preserve process error conventions."}}
+    {{formatHelpRow $maxSize "history" ""}}
+{{- if .Recursive}}
+    {{formatHelpRow $maxSize "history screen" "Show screen history."}}
+{{- end}}
+    {{formatHelpRow $maxSize "inspect" "Preserve anonymous return types."}}
+    {{formatHelpRow $maxSize "pair" "Preserve types with colliding package names."}}
+    {{formatHelpRow $maxSize "read" "Read a borrowed input stream."}}
+    {{formatHelpRow $maxSize "run" "Application management."}}
+    {{formatHelpRow $maxSize "save" "Write a positional output stream."}}
+    {{formatHelpRow $maxSize "session" "Session management."}}
+{{- if .Recursive}}
+    {{formatHelpRow $maxSize "session list" "List sessions."}}
+    {{formatHelpRow $maxSize "session switch" "Switch session."}}
+{{- end}}
+    {{formatHelpRow $maxSize "shell" "Run commands in the interactive session."}}
+    {{formatHelpRow $maxSize "write" "Write using an owned or borrowed stream."}}
+    {{formatHelpRow $maxSize "help" "Print this help message"}}
+    {{formatHelpRow $maxSize "usage" "Print this usage message"}}
+-- expected/cmd/application/templates/context_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application context <subcommand>
+
+Context commands.
+
+Subcommands:
+{{ $maxSize := 5 }}{{ if .Recursive }}{{ $maxSize = 12 }}{{ end }}
+    {{ $label := "show" }}{{ if .Recursive }}{{ $label = "context show" }}{{ end }}{{formatHelpRow $maxSize $label "Show inherited context."}}
+    {{formatHelpRow $maxSize "help" "Print this help message"}}
+    {{formatHelpRow $maxSize "usage" "Print this usage message"}}
+-- expected/cmd/application/templates/count_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application count [flags...]
+
+Preserve named argument and return types.
+
+
+Flags:
+    {{formatFlagRow 26 0 "--count management.Count" "" "Count value."}}
+    {{formatFlagRow 26 0 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/echo_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application echo [words...]
+
+Echo words.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+
+Positional Arguments:
+    {{formatHelpRow 10 "[words...]" "Words to echo."}}
+-- expected/cmd/application/templates/fail_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application fail <kind>
+
+Preserve process error conventions.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+
+Positional Arguments:
+    {{formatHelpRow 6 "<kind>" "Error kind."}}
+-- expected/cmd/application/templates/history_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application history <subcommand>
+
+Subcommands:
+{{ $maxSize := 6 }}{{ if .Recursive }}{{ $maxSize = 14 }}{{ end }}
+    {{ $label := "screen" }}{{ if .Recursive }}{{ $label = "history screen" }}{{ end }}{{formatHelpRow $maxSize $label "Show screen history."}}
+-- expected/cmd/application/templates/inspect_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application inspect
+
+Preserve anonymous return types.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/list_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application session list [flags...]
+
+List sessions.
+
+
+Flags:
+    {{formatFlagRow 12 0 "--all" "" "List all sessions."}}
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/pair_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application pair
+
+Preserve types with colliding package names.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/read_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application read [flags...]
+
+Read a borrowed input stream.
+
+
+Flags:
+    {{formatFlagRow 20 26 "--in io.ReadCloser" "(default: stdin via '-')" "Input stream.; use '-' for stdin"}}
+    {{formatFlagRow 20 26 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/run_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application run
+
+Application management.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/save_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application save <out>
+
+Write a positional output stream.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+
+Positional Arguments:
+    {{formatHelpRow 5 "<out>" "Output stream."}}
+-- expected/cmd/application/templates/screen_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application history screen
+
+Show screen history.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/session_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application session <subcommand>
+
+Session management.
+
+Subcommands:
+{{ $maxSize := 6 }}{{ if .Recursive }}{{ $maxSize = 14 }}{{ end }}
+    {{ $label := "list" }}{{ if .Recursive }}{{ $label = "session list" }}{{ end }}{{formatHelpRow $maxSize $label "List sessions."}}
+    {{ $label := "switch" }}{{ if .Recursive }}{{ $label = "session switch" }}{{ end }}{{formatHelpRow $maxSize $label "Switch session."}}
+-- expected/cmd/application/templates/shell_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application shell
+
+Run commands in the interactive session.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/show_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application context show
+
+Show inherited context.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/application/templates/switch_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application session switch <name>
+
+Switch session.
+
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
+
+Positional Arguments:
+    {{formatHelpRow 6 "<name>" "Session name."}}
+-- expected/cmd/application/templates/templates.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package templates
+
+import (
+	"embed"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"text/template"
+	"unicode/utf8"
+)
+
+// CLITemplatesFS contains all CLI usage templates.
+//
+//go:embed *.txt
+var CLITemplatesFS embed.FS
+
+var (
+	compiledTemplates *template.Template
+	templatesOnce     sync.Once
+)
+
+func getTerminalWidth() int {
+	if w, err := strconv.Atoi(os.Getenv("COLUMNS")); err == nil && w > 0 {
+		return w
+	}
+	return 80 // fallback
+}
+
+func displayWidth(s string) int {
+	width := 0
+	for i := 0; i < len(s); {
+		if s[i] == '\x1b' && i+1 < len(s) && s[i+1] == '[' {
+			i += 2
+			for i < len(s) && ((s[i] >= '0' && s[i] <= '9') || s[i] == ';') {
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+			continue
+		}
+		_, size := utf8.DecodeRuneInString(s[i:])
+		i += size
+		width++
+	}
+	return width
+}
+
+func padRight(s string, width int) string {
+	w := displayWidth(s)
+	if w >= width {
+		return s
+	}
+	return s + strings.Repeat(" ", width-w)
+}
+
+const (
+	leadingIndent            = 4
+	minDescriptionWidth      = 16
+	compactDescriptionIndent = 8
+)
+
+func compactIndentForWidth(width int) int {
+	if width <= compactDescriptionIndent {
+		if width <= leadingIndent {
+			return 0
+		}
+		return width / 4
+	}
+	return compactDescriptionIndent
+}
+
+func wrapText(text string, indent int, width int) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	avail := width - indent
+	if avail < 1 {
+		avail = 1
+	}
+	indentStr := "\n" + strings.Repeat(" ", indent)
+
+	var out strings.Builder
+	lines := strings.Split(text, "\n")
+
+	for i, line := range lines {
+		words := strings.Fields(line)
+		if len(words) == 0 {
+			if i > 0 {
+				out.WriteString("\n")
+			}
+			continue
+		}
+		if i > 0 {
+			out.WriteString(indentStr)
+		}
+
+		currentLen := 0
+		for j, word := range words {
+			wordLen := displayWidth(word)
+			if j > 0 && currentLen+1+wordLen > avail {
+				out.WriteString(indentStr)
+				currentLen = 0
+			} else if j > 0 {
+				out.WriteString(" ")
+				currentLen++
+			}
+			out.WriteString(word)
+			currentLen += wordLen
+		}
+	}
+	return out.String()
+}
+
+func formatCompactPrefix(compactParts []string, width int) string {
+	joined := strings.Join(compactParts, " ")
+	if leadingIndent+displayWidth(joined) <= width {
+		return joined
+	}
+	cIndent := compactIndentForWidth(width)
+	cIndentStr := "\n" + strings.Repeat(" ", cIndent)
+	var out strings.Builder
+	for i, part := range compactParts {
+		lineIndent := leadingIndent
+		if i > 0 {
+			out.WriteString(cIndentStr)
+			lineIndent = cIndent
+		}
+		if lineIndent+displayWidth(part) > width {
+			out.WriteString(wrapText(part, cIndent, width))
+		} else {
+			out.WriteString(part)
+		}
+	}
+	return out.String()
+}
+
+func formatUsageRow(alignedPrefix string, compactParts []string, descStr string, width int) string {
+	descStr = strings.TrimSpace(descStr)
+	if descStr == "" {
+		trimmedAligned := strings.TrimRight(alignedPrefix, " ")
+		if leadingIndent+displayWidth(trimmedAligned) <= width {
+			return trimmedAligned
+		}
+		return formatCompactPrefix(compactParts, width)
+	}
+
+	indent := leadingIndent + displayWidth(alignedPrefix)
+	if width-indent >= minDescriptionWidth {
+		return alignedPrefix + wrapText(descStr, indent, width)
+	}
+
+	cIndent := compactIndentForWidth(width)
+	prefixLine := formatCompactPrefix(compactParts, width)
+	return prefixLine + "\n" + strings.Repeat(" ", cIndent) + wrapText(descStr, cIndent, width)
+}
+
+func formatHelpRow(labelWidth int, label, descStr string, width int) string {
+	alignedPrefix := padRight(label, labelWidth) + " "
+	return formatUsageRow(alignedPrefix, []string{label}, descStr, width)
+}
+
+func formatFlagRow(maxFlag, maxDef int, flagStr, defStr, descStr string, width int) string {
+	var alignedPrefix string
+	if maxDef > 0 {
+		alignedPrefix = padRight(flagStr, maxFlag) + " " + padRight(defStr, maxDef) + " "
+	} else if defStr != "" {
+		alignedPrefix = padRight(flagStr, maxFlag) + " " + defStr + " "
+	} else {
+		alignedPrefix = padRight(flagStr, maxFlag) + " "
+	}
+	compactParts := []string{flagStr}
+	if defStr != "" {
+		compactParts = []string{flagStr, defStr}
+	}
+	return formatUsageRow(alignedPrefix, compactParts, descStr, width)
+}
+
+func wrapFlag(maxFlag, maxDef, width int, flagStr, defStr, descStr string) string {
+	if strings.TrimSpace(descStr) == "" {
+		return ""
+	}
+	indent := leadingIndent + maxFlag + 1
+	if maxDef > 0 {
+		indent += maxDef + 1
+	}
+	if width-indent < minDescriptionWidth {
+		cIndent := compactIndentForWidth(width)
+		return "\n" + strings.Repeat(" ", cIndent) + wrapText(descStr, cIndent, width)
+	}
+	return wrapText(descStr, indent, width)
+}
+
+func GetTemplates() *template.Template {
+	templatesOnce.Do(func() {
+		funcs := template.FuncMap{
+			"formatHelpRow": func(labelWidth int, label, descStr string) string {
+				return formatHelpRow(labelWidth, label, descStr, getTerminalWidth())
+			},
+			"formatFlagRow": func(maxFlag, maxDef int, flagStr, defStr, descStr string) string {
+				return formatFlagRow(maxFlag, maxDef, flagStr, defStr, descStr, getTerminalWidth())
+			},
+			"wrapFlag": func(maxFlag, maxDef int, flagStr, defStr, descStr string) string {
+				return wrapFlag(maxFlag, maxDef, getTerminalWidth(), flagStr, defStr, descStr)
+			},
+		}
+
+		compiledTemplates = template.Must(template.New("").Funcs(funcs).ParseFS(CLITemplatesFS, "*.txt"))
+	})
+	return compiledTemplates
+}
+-- expected/cmd/application/templates/write_usage.txt --
+{{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
+Usage: application write [flags...]
+
+Write using an owned or borrowed stream.
+
+
+Flags:
+    {{formatFlagRow 22 27 "--out io.WriteCloser" "(default: stdout via '-')" "Output stream.; use '-' for stdout"}}
+    {{formatFlagRow 22 27 "-h, --help" "" "Print this help message"}}
+-- expected/cmd/errors.go --
+// Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT.
+
+package cmd
+
+import "errors"
+
+// ErrPrintHelp when returned by any function anywhere it will switch the command from whatever it is to help.
+var ErrPrintHelp = errors.New("print help")
+
+// ErrHelp tells the user to use help.
+var ErrHelp = errors.New("help requested")
+
+// ErrUsage identifies parser and command-usage failures independently of text.
+var ErrUsage = errors.New("invalid command usage")
+
+type UsageErrorKind string
+
+const (
+	UsageNoCommand           UsageErrorKind = "no-command"
+	UsageUnknownCommand      UsageErrorKind = "unknown-command"
+	UsageUnknownFlag         UsageErrorKind = "unknown-flag"
+	UsageMissingFlagValue    UsageErrorKind = "missing-flag-value"
+	UsageInvalidValue        UsageErrorKind = "invalid-value"
+	UsageInvalidArguments    UsageErrorKind = "invalid-arguments"
+	UsageMissingRequiredFlag UsageErrorKind = "missing-required-flag"
+)
+
+// UsageError is one parser failure. CommandPath is the canonical command path;
+// Flag is the supplied flag name without leading dashes, when applicable.
+// Message is presentation text, never a source of classification.
+type UsageError struct {
+	CommandPath string
+	Flag        string
+	Kind        UsageErrorKind
+	Err         error
+	Message     string
+}
+
+func (e *UsageError) Error() string {
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return ErrUsage.Error()
+}
+
+func (e *UsageError) Is(target error) bool { return target == ErrUsage }
+
+func (e *UsageError) Unwrap() error { return e.Err }
+
+// ErrExitCode overrides the process status even through ordinary wrapping.
+// A nil inner error suppresses diagnostics; a nonnil cause is rendered separately.
+type ErrExitCode struct {
+	Err  error
+	Code int
+}
+
+func (e *ErrExitCode) Error() string {
+	if e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *ErrExitCode) Unwrap() error {
+	return e.Err
+}

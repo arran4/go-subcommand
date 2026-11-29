@@ -444,10 +444,11 @@ type GenerateOptions struct {
 	CommandDeclarations []parsers.CommandDeclaration
 	// CLIParser is the generation-wide runtime CLI parser backend fallback.
 	CLIParser string
-	// DispatcherPackage selects importable dispatcher output. When set, gosubc
-	// does not generate main.go and emits the command tree in this package.
+	// DispatcherPackage names the reusable command package when SeparateDispatch
+	// is enabled. An empty name uses "dispatch".
 	// It must be a valid, non-main Go package identifier.
 	DispatcherPackage string
+	SeparateDispatch  bool
 	// SuppressGoGenerate omits the nested go:generate directive from generated
 	// main.go. Its zero value retains the compatible default of emitting it.
 	SuppressGoGenerate bool
@@ -462,6 +463,7 @@ func extractGenerateOptions(ops []any) GenerateOptions {
 		switch value := opt.(type) {
 		case GenerateOptions:
 			result.CommandDeclarations = append(result.CommandDeclarations, value.CommandDeclarations...)
+			result.SeparateDispatch = result.SeparateDispatch || value.SeparateDispatch
 			if value.CLIParser != "" {
 				result.CLIParser = value.CLIParser
 			}
@@ -477,6 +479,7 @@ func extractGenerateOptions(ops []any) GenerateOptions {
 		case *GenerateOptions:
 			if value != nil {
 				result.CommandDeclarations = append(result.CommandDeclarations, value.CommandDeclarations...)
+				result.SeparateDispatch = result.SeparateDispatch || value.SeparateDispatch
 			}
 			if value != nil && value.CLIParser != "" {
 				result.CLIParser = value.CLIParser
@@ -492,6 +495,9 @@ func extractGenerateOptions(ops []any) GenerateOptions {
 			}
 		}
 	}
+	if result.SeparateDispatch && result.DispatcherPackage == "" {
+		result.DispatcherPackage = "dispatch"
+	}
 	return result
 }
 
@@ -499,7 +505,7 @@ func (o GenerateOptions) validate() error {
 	if o.DispatcherPackage == "" {
 		return nil
 	}
-	if !token.IsIdentifier(o.DispatcherPackage) || o.DispatcherPackage == "main" || o.DispatcherPackage == "_" {
+	if !token.IsIdentifier(o.DispatcherPackage) || o.DispatcherPackage == "main" || o.DispatcherPackage == "_" || o.DispatcherPackage == "templates" {
 		return fmt.Errorf("dispatcher package %q must be an importable Go package identifier", o.DispatcherPackage)
 	}
 	return nil
@@ -673,16 +679,45 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 	collector := NewCollectingFileWriter()
 
 	for _, cmd := range dataModel.Commands {
-		cmd.GeneratedPackageName = generateOptions.DispatcherPackage
-		cmdOutDir := filepath.Join(dir, "cmd", cmd.MainCmdName)
-		assignUsageFileNames(cmd.MainCmdName, cmd.SubCommands)
-		if generateOptions.DispatcherPackage == "" {
-			if err := generateFile(collector, cmdOutDir, "main.go", "main.go.gotmpl", cmd, true); err != nil {
+		if generateOptions.SeparateDispatch {
+			cmd.GeneratedPackageName = generateOptions.DispatcherPackage
+		}
+		if cmd.Separated() {
+			if err := prepareDispatch(cmd); err != nil {
 				return err
 			}
+			mark := func(params []*model.FunctionParameter) {
+				for _, p := range params {
+					p.DeferPositionalIO = true
+				}
+			}
+			mark(cmd.Parameters)
+			var walk func([]*model.SubCommand)
+			walk = func(children []*model.SubCommand) {
+				for _, sc := range children {
+					mark(sc.Parameters)
+					walk(sc.SubCommands)
+				}
+			}
+			walk(cmd.SubCommands)
+		}
+		cmdOutDir := filepath.Join(dir, "cmd", cmd.MainCmdName)
+		assignUsageFileNames(cmd.MainCmdName, cmd.SubCommands)
+		if err := generateFile(collector, cmdOutDir, "main.go", "main.go.gotmpl", cmd, true); err != nil {
+			return err
 		}
 		if err := generateFile(collector, cmdOutDir, "process.go", "process.go.gotmpl", cmd, true); err != nil {
 			return err
+		}
+		if cmd.Separated() {
+			adapter, err := dispatcherAdapter(cmd)
+			if err != nil {
+				return err
+			}
+			if err := generateFile(collector, cmdOutDir, "dispatcher.go", "dispatcher.go.gotmpl", adapter, true); err != nil {
+				return err
+			}
+			cmdOutDir = filepath.Join(cmdOutDir, cmd.GeneratedPackageName)
 		}
 		if err := generateFile(collector, cmdOutDir, "root.go", "root.go.gotmpl", cmd, true); err != nil {
 			return err
@@ -701,10 +736,12 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		if err := generateFile(collector, filepath.Join(dir, "cmd"), "AGENTS.md", "agents.md.gotmpl", cmd, false); err != nil {
 			return err
 		}
-		if err := generateFile(collector, cmdOutDir, "root_test.go", "root_test.go.gotmpl", cmd, true); err != nil {
-			return err
+		if !cmd.Separated() {
+			if err := generateFile(collector, cmdOutDir, "root_test.go", "root_test.go.gotmpl", cmd, true); err != nil {
+				return err
+			}
 		}
-		cmdTemplatesDir := filepath.Join(cmdOutDir, "templates")
+		cmdTemplatesDir := filepath.Join(dir, "cmd", cmd.MainCmdName, "templates")
 		if err := generateFile(collector, cmdTemplatesDir, "templates.go", "templates.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
@@ -740,6 +777,11 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		}
 	}
 
+	for _, cmd := range dataModel.Commands {
+		if err := planDispatcherLayoutMigration(writer, collector, filepath.Join(dir, "cmd", cmd.MainCmdName), cmd.Separated()); err != nil {
+			return err
+		}
+	}
 	if err := planLegacyAgentsMigration(writer, collector, filepath.Join(dir, "cmd", "AGENTS.md"), filepath.Join(dir, "cmd", "agents.md")); err != nil {
 		return err
 	}
@@ -891,8 +933,10 @@ func generateSubCommandFiles(writer FileWriter, cmdOutDir, cmdTemplatesDir, manD
 	if err := generateFile(writer, cmdOutDir, fileName+".go", "cmd.go.gotmpl", subCmd, true); err != nil {
 		return err
 	}
-	if err := generateFile(writer, cmdOutDir, fileName+"_test.go", "cmd_test.go.gotmpl", subCmd, true); err != nil {
-		return err
+	if !subCmd.Separated() {
+		if err := generateFile(writer, cmdOutDir, fileName+"_test.go", "cmd_test.go.gotmpl", subCmd, true); err != nil {
+			return err
+		}
 	}
 	if err := generateFile(writer, cmdTemplatesDir, subCmd.UsageFileName, "usage.txt.gotmpl", subCmd, false); err != nil {
 		return err
@@ -973,6 +1017,9 @@ func ParseTemplates(fsys fs.FS) (*template.Template, error) {
 		"paramImports":       parameterImports,
 		"paramImportsExcept": parameterImportsExcept,
 		"commandImports":     commandImports,
+		"dispatchSignature":  dispatchSignature,
+		"dispatchActionName": dispatchActionName,
+		"dispatchLocalName":  dispatchLocalName,
 		"subCommandImports":  subCommandImports,
 		"orderedGenerators":  model.OrderedGenerators,
 		"minGoVersion": func(min, current string) bool {
@@ -1319,6 +1366,9 @@ func addSharedProviderImports(imports *[]templateImport, sps []*model.SharedProv
 
 func subCommandImports(cmd *model.SubCommand, excludedPath string) fileImports {
 	imports := parameterImportsExcept(cmd.Parameters, excludedPath)
+	if cmd.Separated() {
+		addTypeImportRefs(&imports, "", "", cmd.ActionTypeImports, "")
+	}
 	imports = append(imports, templateImport{Path: "flag"}, templateImport{Path: "fmt"})
 	imports = append(imports, templateImport{Path: cmd.PackagePath + "/cmd", Fixed: true})
 
@@ -1349,13 +1399,13 @@ func subCommandImports(cmd *model.SubCommand, excludedPath string) fileImports {
 
 	}
 
-	if cmd.ImportPath != "" && (cmd.ImportPath != excludedPath || (cmd.HasAction() && cmd.CallPackage() != "")) {
+	if !cmd.Separated() && cmd.ImportPath != "" && (cmd.ImportPath != excludedPath || (cmd.HasAction() && cmd.CallPackage() != "")) {
 		alias := cmd.ImportAlias()
 		if cmd.HasAction() || cmd.CallPackage() != "" {
 			imports = append(imports, templateImport{Alias: alias, Path: cmd.ImportPath})
 		}
 	}
-	if cmd.ImportPath != "" && cmd.CallPackage() != "" && cmd.CallPackage() != "main" && cmd.ImportPath != excludedPath {
+	if !cmd.Separated() && cmd.ImportPath != "" && cmd.CallPackage() != "" && cmd.CallPackage() != "main" && cmd.ImportPath != excludedPath {
 		imports = append(imports, templateImport{Alias: cmd.ImportAlias(), Path: cmd.ImportPath})
 	}
 	if cmd.ResolvedCLIParser == "plus-minus" {
@@ -1368,6 +1418,9 @@ func subCommandImports(cmd *model.SubCommand, excludedPath string) fileImports {
 
 func commandImports(cmd *model.Command, excludedPath string) fileImports {
 	imports := parameterImportsExcept(cmd.Parameters, excludedPath)
+	if cmd.Separated() {
+		addTypeImportRefs(&imports, "", "", cmd.ActionTypeImports, "")
+	}
 	imports = append(imports, templateImport{Path: "flag"}, templateImport{Path: "fmt"}, templateImport{Path: "io"}, templateImport{Path: "os"}, templateImport{Path: "sync"})
 	imports = append(imports, templateImport{Path: cmd.PackagePath + "/cmd", Fixed: true})
 
@@ -1391,13 +1444,13 @@ func commandImports(cmd *model.Command, excludedPath string) fileImports {
 
 	}
 
-	if cmd.ImportPath != "" && (cmd.ImportPath != excludedPath || (cmd.HasAction() && cmd.CallPackage() != "")) {
+	if !cmd.Separated() && cmd.ImportPath != "" && (cmd.ImportPath != excludedPath || (cmd.HasAction() && cmd.CallPackage() != "")) {
 		alias := cmd.ImportAlias()
 		if cmd.HasAction() || cmd.CallPackage() != "" {
 			imports = append(imports, templateImport{Alias: alias, Path: cmd.ImportPath})
 		}
 	}
-	if cmd.ImportPath != "" && cmd.CallPackage() != "" && cmd.CallPackage() != "main" && cmd.ImportPath != excludedPath {
+	if !cmd.Separated() && cmd.ImportPath != "" && cmd.CallPackage() != "" && cmd.CallPackage() != "main" && cmd.ImportPath != excludedPath {
 		imports = append(imports, templateImport{Alias: cmd.ImportAlias(), Path: cmd.ImportPath})
 	}
 	if cmd.ResolvedCLIParser == "plus-minus" {
@@ -1896,6 +1949,8 @@ func GenerateCLICommandWithGuidance(dir string, manDir string, parserName string
 
 // GenerateCLIOptions specifies configuration and explicit flag overrides for code generation.
 type GenerateCLIOptions struct {
+	SeparateDispatch    bool
+	DispatcherPackage   string
 	Dir                 string
 	ManDir              string
 	ParserName          string
@@ -1921,6 +1976,8 @@ type GenerateCLIOptions struct {
 func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 	var declarations []parsers.CommandDeclaration
 	values := generateCLIValues{
+		separateDispatch:  opts.SeparateDispatch,
+		dispatcherPackage: opts.DispatcherPackage,
 		dir:               opts.Dir,
 		manDir:            opts.ManDir,
 		parserName:        opts.ParserName,
@@ -1947,13 +2004,15 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 	}
 	return generateCLIWithOptions(values.dir, values.manDir, values.parserName, values.paths, values.recursive, values.force, values.clean, values.replaceTemplates, values.projectProvenance, values.timestamp, values.provVersion, values.provCommit, values.provDate, GenerateOptions{
 		CommandDeclarations: declarations,
+		SeparateDispatch:    values.separateDispatch,
+		DispatcherPackage:   values.dispatcherPackage,
 		CLIParser:           values.cliParser,
 		SuppressGoGenerate:  !values.emitGoGenerate,
 		RegenerationCommand: opts.RegenerationCommand,
 	})
 }
 
-// GenerateCLIConfiguredAction is a subcommand `gosubc generate` generates the subcommand code
+// GenerateCLIConfiguredDispatchAction is a subcommand `gosubc generate` generates the subcommand code
 // Aliases: gen
 //
 // This command supports customizing templates via the --replace-template flag.
@@ -1970,6 +2029,8 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 //	manDir:		--man-dir	(default: "")		Directory to generate man pages in optional
 //	parserName:	--parser-name	(default: "commentv1")	Name of the parser to use
 //	cliParser:	--cli-parser	(default: "gnu")	Name of the runtime CLI parser backend to use
+//	separateDispatch: --separate-dispatch (default: false) Generate a reusable structural dispatcher alongside main
+//	dispatcherPackage: --dispatcher-package (default: "dispatch") Importable dispatcher package name
 //	paths:		--path		(default: nil)		Paths to search for subcommands (relative to dir)
 //	recursive:	--recursive	(default: true)		Search recursively
 //	force:		--force		(default: false)	Force overwrite of files not generated by gosubc
@@ -1984,9 +2045,11 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 //	regenerationCommand: --regenerate-command (default: "") Project pinned regeneration command for generated AGENTS.md
 //	configPath:        --config (default: "") Optional generation configuration file.
 //	explicit:          (flag presence) Explicitly supplied parameters, keyed by Go parameter name.
-func GenerateCLIConfiguredAction(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string, configPath string, explicit map[string]bool) error {
+func GenerateCLIConfiguredDispatchAction(dir string, manDir string, parserName string, cliParser string, separateDispatch bool, dispatcherPackage string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string, configPath string, explicit map[string]bool) error {
 	return GenerateCLIConfiguredWithOptions(GenerateCLIOptions{
 		Dir:                 dir,
+		SeparateDispatch:    separateDispatch,
+		DispatcherPackage:   dispatcherPackage,
 		ManDir:              manDir,
 		ParserName:          parserName,
 		CLIParser:           cliParser,
@@ -2005,6 +2068,11 @@ func GenerateCLIConfiguredAction(dir string, manDir string, parserName string, c
 		ConfigPath:          configPath,
 		ExplicitFlags:       explicit,
 	})
+}
+
+// GenerateCLIConfiguredAction retains the original programmatic entry point.
+func GenerateCLIConfiguredAction(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string, configPath string, explicit map[string]bool) error {
+	return GenerateCLIConfiguredDispatchAction(dir, manDir, parserName, cliParser, false, "", paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, emitGoGenerate, regenerationCommand, provVersion, provCommit, provDate, configPath, explicit)
 }
 
 // GenerateCLIConfiguredCommand generates with configuration overriding the supplied

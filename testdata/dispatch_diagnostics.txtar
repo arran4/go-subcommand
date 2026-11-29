@@ -1,0 +1,59 @@
+Source-comment cases for structural dispatcher diagnostics. Each case is an
+independent application using the same module declaration.
+-- input/go.mod --
+module example.com/diagnostics
+
+go 1.22
+-- cases/path-collision.go --
+package app
+
+// One is a subcommand `app session-list`.
+func One() {}
+
+// Two is a subcommand `app session list`.
+func Two() {}
+-- cases/root-collision.go --
+package app
+
+// Root is a subcommand `app`.
+func Root() {}
+
+// Other is a subcommand `app root`.
+func Other() {}
+-- cases/private-type.go --
+package app
+
+type private struct{}
+
+// Run is a subcommand `app`.
+func Run() private { return private{} }
+-- cases/private-interface.go --
+package app
+
+// Run is a subcommand `app`.
+func Run() interface{ private() } { return nil }
+-- cases/private-struct.go --
+package app
+
+// Run is a subcommand `app`.
+func Run() struct{ private int } { return struct{ private int }{} }
+-- cases/error-position.go --
+package app
+
+// Run is a subcommand `app`.
+func Run() (error, string) { return nil, "" }
+-- cases/main-action.go --
+package main
+
+// Run is a subcommand `app`.
+func Run() {}
+-- cases/multiple-errors.go --
+package app
+
+// Run is a subcommand `app`.
+func Run() (error, error) { return nil, nil }
+-- cases/error-type-collision.go --
+package app
+
+// Run is a subcommand `app err-dispatcher-method-not-implemented`.
+func Run() {}

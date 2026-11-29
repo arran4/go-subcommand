@@ -1,0 +1,6 @@
+format-version: 1
+separate-dispatch: true
+dispatcher-package: dispatch
+emit-go-generate: false
+project-provenance: false
+timestamp: false
