@@ -11,26 +11,22 @@ Use this optional mode when an application must run its generated command gramma
 inside another package, such as an interactive shell. Ordinary generation keeps
 its existing executable layout and direct function calls.
 
-## Generate and run the complete example
+## Generate and run the example
 
 The [structural example](https://github.com/arran4/go-subcommand/tree/main/examples/structural)
 is a standalone module with annotated [CLI actions](https://github.com/arran4/go-subcommand/blob/main/examples/structural/internal/cli/actions.go),
-shared [management infrastructure](https://github.com/arran4/go-subcommand/blob/main/examples/structural/internal/management/management.go),
 and an [interactive consumer](https://github.com/arran4/go-subcommand/blob/main/examples/structural/internal/interactive/interactive.go).
+The generated command files and tests are created locally, not checked in.
 Until a release includes this feature, use the implementation checkout:
 
 ```sh
 cd examples/structural
-go generate ./...
+go generate .
 go test ./...
-GOTOOLCHAIN=go1.22.12 go test ./...
-go build ./cmd/application
-go install ./cmd/application
-./application session list --all
-./application session switch work
-./application session list --help
-./application help
-./application shell
+go run ./cmd/application session list --all
+go run ./cmd/application session switch work
+go run ./cmd/application session list --help
+go run ./cmd/application shell
 ```
 
 The first two commands print:
@@ -40,12 +36,12 @@ standalone:list all=true
 standalone:switch work
 ```
 
-Both help commands print generated usage. The last invocation starts the
+The help command prints generated usage. The last invocation starts the
 example's interactive action and prints:
 
 ```text
-embedded:list session=initial all=true calls=1
-embedded:list session=work all=false calls=2
+embedded:list session=initial all=true
+embedded:list session=work all=false
 external decision: application history screen (HistoryScreen)
 ```
 
@@ -102,8 +98,7 @@ cmd/
             switch_usage.txt
 ```
 
-This is the session subset of the complete example's output; the linked example
-also contains its other command files. `go build ./cmd/application` and
+This is the session subset of the generated example. `go build ./cmd/application` and
 `go install ./cmd/application` retain the executable path. `main.version`,
 `main.commit`, and `main.date` retain their linker names, for example:
 
@@ -124,13 +119,13 @@ There is one additional generated package. No gosubc runtime is imported.
 The example's import graph is:
 
 ```text
-main -> cli -> interactive -> dispatch -> management
+main -> cli -> interactive -> dispatch
 main -> dispatch
-main -> cli -> management
 dispatch -> generated templates and shared errors
 ```
 
-The dispatcher imports shared types, parsers, providers and guards when needed.
+In a larger application, the dispatcher also imports shared types, parsers,
+providers and guards when needed.
 It does not import CLI implementations just to call their actions. Main's
 complete `defaultDispatcher` adapter makes those calls. Types must retain their
 actual Go identity: a named `management.Name` stays that type. Put shared
@@ -140,41 +135,29 @@ ordinary Go compiler diagnostics report consumer-created import cycles.
 
 ## Supply an application-owned partial receiver
 
-This is the complete interactive consumer from the tested example:
+The [complete receiver](https://github.com/arran4/go-subcommand/blob/main/examples/structural/internal/interactive/interactive.go) stores the current session and output writer:
 
 ```go
-package interactive
-
-import (
-	"fmt"
-	"io"
-
-	"example.com/structural/cmd/application/dispatch"
-	"example.com/structural/internal/management"
-)
-
-type Session struct {
-	Name  management.Name
-	Lists int
-}
+// Receiver implements only the commands that can run inside the shell.
 type Receiver struct {
-	Session *Session
+	Session string
 	Out     io.Writer
 }
 
 func (r *Receiver) SessionList(all bool) error {
-	r.Session.Lists++
-	_, err := fmt.Fprintf(r.Out, "embedded:list session=%s all=%t calls=%d\n", r.Session.Name, all, r.Session.Lists)
+	_, err := fmt.Fprintf(r.Out, "embedded:list session=%s all=%t\n", r.Session, all)
 	return err
 }
-func (r *Receiver) SessionSwitch(name management.Name) error { r.Session.Name = name; return nil }
 
-// Execute creates independent flag/provider/cleanup state for each invocation.
-// The application owns and may share the receiver and its session.
-func Execute(receiver interface{}, streams dispatch.CommandIO, args []string) error {
-	root, err := dispatch.NewRootWithOptions("application", "embedded", "none", "unknown", dispatch.RootOptions{
+func (r *Receiver) SessionSwitch(name string) error {
+	r.Session = name
+	return nil
+}
+
+func Execute(receiver any, streams dispatch.CommandIO, args []string) error {
+	// Keep application state in the receiver, but create a fresh root per invocation.
+	root, err := dispatch.NewRootWithOptions("application", "dev", "none", "unknown", dispatch.RootOptions{
 		Dispatcher: receiver,
-		Context:    management.Context{Label: "embedded"},
 		IO:         streams,
 	})
 	if err != nil {
@@ -182,41 +165,18 @@ func Execute(receiver interface{}, streams dispatch.CommandIO, args []string) er
 	}
 	return root.Execute(args)
 }
-
-func Demo() error {
-	r := &Receiver{Session: &Session{Name: "initial"}, Out: io.Discard}
-	var output stringWriter
-	r.Out = &output
-	streams := dispatch.CommandIO{Stdout: &output, Stderr: &output}
-	for _, args := range [][]string{{"session", "list", "--all"}, {"session", "switch", "work"}, {"session", "ls"}} {
-		if err := Execute(r, streams, args); err != nil {
-			return err
-		}
-	}
-	fmt.Print(string(output))
-	err := Execute(r, streams, []string{"history", "screen"})
-	if missing, ok := err.(*dispatch.ErrDispatcherMethodNotImplemented); ok {
-		// The shell could execute the original argv externally here. This fixture
-		// reports that decision; the generator never starts another process.
-		fmt.Printf("external decision: %s (%s)\n", missing.Command, missing.Method)
-		return nil
-	}
-	return err
-}
-
-type stringWriter string
-
-func (s *stringWriter) Write(p []byte) (int, error) { *s += stringWriter(p); return len(p), nil }
 ```
 
-The receiver implements only `SessionList(bool) error` and
-`SessionSwitch(management.Name) error`; it carries the existing session and an
-output writer. It has no `HistoryScreen` method. `Execute` supplies the same
-typed constructor context and invocation streams through `RootOptions` while
-creating independent flags, providers, and cleanup state for every call.
-In separated mode, constructor-option fields are exported (`context` becomes
-`Context`); the existing typed `NewRootWithContext` constructor is also retained.
-Supply both a receiver and constructor context through `NewRootWithOptions`.
+The receiver implements `SessionList(bool) error` and `SessionSwitch(string) error`,
+but not `HistoryScreen`. Its state persists across fresh roots. A shell can
+check `*dispatch.ErrDispatcherMethodNotImplemented` directly and decide whether
+to execute the original argv externally, as the example does (without actually
+spawning a process).
+
+For an application with constructor-bound context, separated mode exports the
+constructor-option fields in `RootOptions` (for example, `context` becomes
+`Context`). Supply both the receiver and any required context through
+`NewRootWithOptions`.
 
 A nil interface receiver is valid for help/version and declines executable
 actions. A typed nil pointer with the required methods satisfies Go's interface
@@ -277,65 +237,36 @@ an additional contract of this feature.
 
 ## Supporting declarations in the action package
 
-An action package can also own its custom parser, provider, initializer, default
-expression and named types, provided that it does not import its generated
-dispatcher. The example's complete [operations source](https://github.com/arran4/go-subcommand/blob/main/examples/structural/internal/operations/operations.go)
-uses the existing annotations:
+An action package can also contain a custom parser, provider, initializer,
+default expression or named type, provided importing that package does not
+create a cycle. For example:
 
 ```go
-// Package errors deliberately collides with the generated errors import.
-package errors
+package operations
 
 import (
 	"fmt"
+	"strings"
 )
 
 func ParseName(value string) (string, error) {
-	fmt.Println("parse:" + value)
-	return "parsed:" + value, nil
+	return strings.TrimSpace(value), nil
 }
-func OpenResource() (string, error) { fmt.Println("provide:local"); return "local-resource", nil }
-func Initialize() error             { fmt.Println("initialize:local"); return nil }
-func DefaultLabel() string          { return "local-default" }
 
-// Root is a subcommand `support` -- Same-package command infrastructure.
-// Initializer: Initialize
+// Run is a subcommand `support`.
 // Flags:
 //
-//	name: (parser: ParseName) --name Name to convert.
-//	resource: (generator: OpenResource) Local resource.
-//	label: (default: errors.DefaultLabel()) --label Local default expression.
-func Root(name, resource, label string) error {
-	fmt.Printf("root:%s:%s:%s\n", name, resource, label)
-	return nil
+//	name: (parser: ParseName) --name Name to display.
+func Run(name string) error {
+	_, err := fmt.Println(name)
+	return err
 }
 ```
 
-This complete root example uses the same declarations as the linked source.
-It deliberately declares `package errors` to exercise alias collisions with
-standard-library `errors`. Generated dispatch code imports it as `errors_2`
-and calls its helpers. The sibling `supportvalues` package declares `package
-testing`, imported as `alt` by the actions, exercising a distinct import path,
-package name and source alias. Root and nested invocations work in both modes:
-
-```sh
-cd examples/structural
-go generate ./...
-GOTOOLCHAIN=go1.22.12 go run ./cmd/support --name Ada
-GOTOOLCHAIN=go1.22.12 go run ./cmd/support remote work
-```
-
-```text
-parse:Ada
-initialize:local
-provide:local
-root:parsed:Ada:local-resource:local-default
-parse-remote:work
-initialize:local
-initialize:remote
-provide:remote
-remote:remote:work:remote-resource:remote-default
-```
+The generated dispatcher imports `operations` for the parser; generated main
+calls the action. If the action package also imports the dispatcher, move the
+shared parser into an appropriate independent package. Go's normal import
+rules apply.
 
 ## Generated tests
 
@@ -344,8 +275,6 @@ private test-only receivers with exact action signatures. Error-returning method
 use `return nil`.
 Each invocation constructs a fresh root, checks that the selected method ran,
 and compares captured arguments with the parsed fields and known input values.
-The `arguments` and `echo` commands exercise flags, positionals, pointers, slices,
-durations and variadics. Constructor context retains its exact type.
 
 Help and unknown-flag checks remain independent of action implementations;
 unknown-flag checks are omitted for commands that explicitly capture unmatched
@@ -353,12 +282,10 @@ argv. Action tests also check the typed missing-method error and canonical path.
 A custom parser's valid input or a provider/guard/initializer's external resources
 cannot be invented safely: affected execution cases call `t.Skip` with a reason.
 Required custom values can also prevent a generated missing-method case. These
-cases need application fixtures; the example's interactive tests and supporting
-executable invocations cover those dependencies. Default expressions and custom
+cases need application-specific tests. Default expressions and custom
 parsers can still execute during construction or binding and should be pure.
 
-Run the generated tests with `go test ./...` and
-`GOTOOLCHAIN=go1.22.12 go test ./...`. No production test hooks or calls to the
+Run the generated tests with `go test ./...` after generation. No production test hooks or calls to the
 real business actions are needed in separated tests. The ordinary test templates
 retain their existing `CommandAction` convention, with explicit skips for inputs
 and business dependencies that require an application fixture.
