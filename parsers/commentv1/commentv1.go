@@ -975,30 +975,20 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				log.Printf("Warning: In command '%s' (function %s), the following parameters are missing descriptions while others have them: %s", cmdName, s.Name.Name, strings.Join(missingDescription, ", "))
 			}
 
+			returnCount := s.Type.Results.NumFields()
 			returnsError := false
-			returnCount := 0
-			if s.Type.Results != nil {
-				for _, r := range s.Type.Results.List {
-					if len(r.Names) > 0 {
-						returnCount += len(r.Names)
-					} else {
-						returnCount++
-					}
-					if ident, ok := r.Type.(*ast.Ident); ok && ident.Name == "error" {
-						returnsError = true
-					}
-				}
-
+			if returnCount == 1 {
+				ident, ok := ast.Unparen(s.Type.Results.List[0].Type).(*ast.Ident)
+				returnsError = ok && ident.Name == "error"
+			}
+			if returnCount > 1 || (returnCount == 1 && !returnsError) {
+				return fmt.Errorf("function %s: annotated CLI actions must return no result or a single error", s.Name.Name)
 			}
 
 			signature, signatureErr := cmdTree.index.resolveActionSignature(s.Type, importPath, f.Name.Name, f.Imports)
 			signatureError := ""
 			if signatureErr != nil {
 				signatureError = signatureErr.Error()
-			}
-
-			if returnCount > 1 {
-				return fmt.Errorf("function %s has multiple return values, which is not implemented yet", s.Name.Name)
 			}
 
 			docStartLine := 1

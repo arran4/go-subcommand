@@ -4,19 +4,15 @@ package dispatch
 
 import (
 	"testing"
-
-	"example.com/structural/internal/management"
 )
 
 type testInspectDispatcher struct {
 	called bool
 }
 
-func (receiver *testInspectDispatcher) Inspect() struct{ Name management.Name } {
+func (receiver *testInspectDispatcher) Inspect() {
 	receiver.called = true
 
-	var result struct{ Name management.Name }
-	return result
 }
 
 func TestInspect_Execute(t *testing.T) {

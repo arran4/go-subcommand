@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"example.com/structural/cmd"
-	"example.com/structural/internal/management"
 )
 
 var _ Cmd = (*Inspect)(nil)
@@ -118,11 +117,7 @@ func (c *Inspect) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Inspect() struct {
-			Name management.Name
-		}
-	})
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Inspect() })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application inspect", Method: "Inspect"}
 	}

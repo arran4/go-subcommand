@@ -129,7 +129,7 @@ func dispatchSignature(value any) string {
 
 type forwardingAction struct {
 	Method, Signature, Call string
-	Returns                 bool
+	ReturnsError            bool
 }
 type forwardingAdapter struct {
 	Imports fileImports
@@ -263,12 +263,12 @@ func formatDispatchType(expr ast.Expr) (string, error) {
 
 type dispatchTestArgument struct{ Name, Type, Field, Expected string }
 type dispatchTestView struct {
-	Imports                                                         fileImports
-	Name, ReceiverType, Method, Signature, ReceiverName, ResultType string
-	HasAction, HasUnmatchedArgv                                     bool
-	Path, Args                                                      []string
-	Arguments                                                       []dispatchTestArgument
-	BoundCommand, CanonicalPath, SkipExecution, SkipMissing         string
+	Imports                                                 fileImports
+	Name, ReceiverType, Method, Signature, ReceiverName     string
+	HasAction, HasUnmatchedArgv, ReturnsError               bool
+	Path, Args                                              []string
+	Arguments                                               []dispatchTestArgument
+	BoundCommand, CanonicalPath, SkipExecution, SkipMissing string
 }
 
 // dispatchTest renders the existing execution/help assertions with a controlled
@@ -289,6 +289,7 @@ func dispatchTest(value any) (*dispatchTestView, error) {
 		signature = c.ActionSignature
 		refs = c.ActionTypeImports
 		v.HasAction = c.FunctionName != ""
+		v.ReturnsError = c.ReturnsError
 		v.Method = c.DispatchMethod
 		v.CanonicalPath = c.ActionCanonicalPath
 		v.HasUnmatchedArgv = c.HasUnmatchedArgv()
@@ -304,6 +305,7 @@ func dispatchTest(value any) (*dispatchTestView, error) {
 		refs = c.ActionTypeImports
 		v.Name = c.SubCommandStructName
 		v.HasAction = c.SubCommandFunctionName != ""
+		v.ReturnsError = c.ReturnsError
 		v.Method = c.DispatchMethod
 		v.CanonicalPath = c.ActionCanonicalPath
 		v.Path = c.CommandPath()
@@ -369,12 +371,6 @@ func dispatchTest(value any) (*dispatchTestView, error) {
 				}
 			}
 			v.Arguments = append(v.Arguments, argument)
-		}
-		if ft.Results != nil && len(ft.Results.List) > 0 {
-			v.ResultType, err = formatDispatchType(ft.Results.List[0].Type)
-			if err != nil {
-				return nil, err
-			}
 		}
 	}
 	if len(steps) > 0 {

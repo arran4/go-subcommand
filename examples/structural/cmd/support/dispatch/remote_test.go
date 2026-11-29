@@ -22,8 +22,7 @@ func (receiver *testRemoteDispatcher) Remote(arg0 alt.Name, arg1 string, arg2 st
 	receiver.arg1 = arg1
 	receiver.arg2 = arg2
 
-	var result error
-	return result
+	return nil
 }
 
 func TestRemote_Execute(t *testing.T) {

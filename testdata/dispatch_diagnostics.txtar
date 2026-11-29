@@ -26,7 +26,10 @@ package app
 type private struct{}
 
 // Run is a subcommand `app`.
-func Run() private { return private{} }
+// Flags:
+//
+//	value: (root context) Private type.
+func Run(value private) {}
 -- cases/private-interface.go --
 package app
 

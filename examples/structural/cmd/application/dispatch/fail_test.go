@@ -16,8 +16,7 @@ func (receiver *testFailDispatcher) Fail(arg0 string) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestFail_Execute(t *testing.T) {

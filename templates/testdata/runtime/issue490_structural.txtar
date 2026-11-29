@@ -81,13 +81,12 @@ func Arguments(verbose bool, count int, delay time.Duration, label *string, item
 	fmt.Printf("arguments:verbose=%t count=%d delay=%s label=%s items=%v name=%s\n", verbose, count, delay, labelValue, items, name)
 }
 
-// Count is a subcommand `application count` -- Preserve named argument and return types.
+// Count is a subcommand `application count` -- Preserve a named argument type.
 // Flags:
 //
 //	count: (parser: "example.com/structural/internal/management".ParseCount) --count Count value.
-func Count(count management.Count) management.Count {
+func Count(count management.Count) {
 	fmt.Printf("count:%d\n", count)
-	return count
 }
 
 // Write is a subcommand `application write` -- Write using an owned or borrowed stream.
@@ -98,10 +97,9 @@ func Count(count management.Count) management.Count {
 //	out: (default: "-") --out Output stream.
 func Write(resource *management.Resource, out io.WriteCloser) error { return management.Write(out) }
 
-// Inspect is a subcommand `application inspect` -- Preserve anonymous return types.
-func Inspect() struct{ Name management.Name } {
+// Inspect is a subcommand `application inspect` -- Inspect the application.
+func Inspect() {
 	fmt.Println("standalone:inspect")
-	return struct{ Name management.Name }{Name: "standalone"}
 }
 
 // Read is a subcommand `application read` -- Read a borrowed input stream.
@@ -141,7 +139,11 @@ func Save(out io.Writer) error { return management.Write(out) }
 // Flags:
 //
 //	value: (parser: "example.com/structural/internal/other".ParseName) --value Shared named value.
-func Pair(value errors.Name) management.Name { return management.Name(value) }
+//	name: (parser: "example.com/structural/internal/management".ParseName) --name Session name.
+func Pair(value errors.Name, name management.Name) error {
+	fmt.Printf("pair:%s:%s\n", value, name)
+	return nil
+}
 -- input/internal/interactive/interactive.go --
 package interactive
 
@@ -248,9 +250,8 @@ func (r *fullReceiver) Save(out io.Writer) error {
 func (*fullReceiver) Echo(words ...string) {
 	management.Events = append(management.Events, strings.Join(words, "/"))
 }
-func (*fullReceiver) Count(count management.Count) management.Count {
+func (*fullReceiver) Count(count management.Count) {
 	management.Events = append(management.Events, "count")
-	return count
 }
 func (*fullReceiver) Root(context management.Context) {
 	if context.Label != "embedded" {
@@ -263,9 +264,8 @@ func (*fullReceiver) ContextShow(context management.Context) {
 	management.Events = append(management.Events, "context:"+context.Label)
 }
 
-func (*fullReceiver) Inspect() struct{ Name management.Name } {
+func (*fullReceiver) Inspect() {
 	management.Events = append(management.Events, "inspect")
-	return struct{ Name management.Name }{Name: "embedded"}
 }
 func (*fullReceiver) Read(in io.ReadCloser) error {
 	_, err := io.ReadAll(in)
@@ -273,7 +273,10 @@ func (*fullReceiver) Read(in io.ReadCloser) error {
 }
 func (*fullReceiver) Fail(kind string) error { return fmt.Errorf("receiver action failed") }
 
-func (*fullReceiver) Pair(value other.Name) management.Name { return management.Name(value) }
+func (*fullReceiver) Pair(value other.Name, name management.Name) error {
+	management.Events = append(management.Events, "pair:"+string(value)+":"+string(name))
+	return nil
+}
 
 type borrowed struct {
 	bytes.Buffer
@@ -418,8 +421,11 @@ func TestLifecycleAndSignatures(t *testing.T) {
 	if want := []string{"one/two", "count", "root", "root", "context:embedded", "inspect"}; !reflect.DeepEqual(management.Events, want) {
 		t.Fatal(management.Events)
 	}
-	if err := Execute(r, streams, []string{"pair"}); err != nil {
+	if err := Execute(r, streams, []string{"pair", "--value", "first", "--name", "second"}); err != nil {
 		t.Fatal(err)
+	}
+	if got := management.Events[len(management.Events)-1]; got != "pair:first:second" {
+		t.Fatal(got)
 	}
 	for _, args := range [][]string{{"write", "--out", filepath.Join(t.TempDir(), "owned")}, {"save", filepath.Join(t.TempDir(), "owned")}} {
 		if err := Execute(r, streams, args); err != nil {
@@ -1751,9 +1757,7 @@ func (c *Count) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Count(management.Count) management.Count
-	})
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Count(management.Count) })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application count", Method: "Count"}
 	}
@@ -1827,12 +1831,10 @@ type testCountDispatcher struct {
 	arg0   management.Count
 }
 
-func (receiver *testCountDispatcher) Count(arg0 management.Count) management.Count {
+func (receiver *testCountDispatcher) Count(arg0 management.Count) {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result management.Count
-	return result
 }
 
 func TestCount_Execute(t *testing.T) {
@@ -2379,8 +2381,7 @@ func (receiver *testFailDispatcher) Fail(arg0 string) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestFail_Execute(t *testing.T) {
@@ -3746,7 +3747,6 @@ import (
 	"strings"
 
 	"example.com/structural/cmd"
-	"example.com/structural/internal/management"
 )
 
 var _ Cmd = (*Inspect)(nil)
@@ -3855,11 +3855,7 @@ func (c *Inspect) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Inspect() struct {
-			Name management.Name
-		}
-	})
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Inspect() })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application inspect", Method: "Inspect"}
 	}
@@ -3914,19 +3910,15 @@ package dispatch
 
 import (
 	"testing"
-
-	"example.com/structural/internal/management"
 )
 
 type testInspectDispatcher struct {
 	called bool
 }
 
-func (receiver *testInspectDispatcher) Inspect() struct{ Name management.Name } {
+func (receiver *testInspectDispatcher) Inspect() {
 	receiver.called = true
 
-	var result struct{ Name management.Name }
-	return result
 }
 
 func TestInspect_Execute(t *testing.T) {
@@ -3991,14 +3983,16 @@ func TestInspect_MissingDispatcher(t *testing.T) {
 package dispatch
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 
 	"example.com/structural/cmd"
 	"example.com/structural/internal/management"
-	errors "example.com/structural/internal/other"
+	errors_2 "example.com/structural/internal/other"
 )
 
 var _ Cmd = (*Pair)(nil)
@@ -4006,7 +4000,8 @@ var _ Cmd = (*Pair)(nil)
 type Pair struct {
 	*RootCmd
 	Flags       *flag.FlagSet
-	value       errors.Name
+	value       errors_2.Name
+	name        management.Name
 	SubCommands map[string]func() Cmd
 }
 
@@ -4072,11 +4067,26 @@ func (c *Pair) Execute(args []string) (err error) {
 						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
-				v, err := errors.ParseName(value)
+				v, err := errors_2.ParseName(value)
 				if err != nil {
 					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid example.com/structural/internal/other.Name value for flag %s: %s", name, value)
 				}
-				c.value = errors.Name(v)
+				c.value = errors_2.Name(v)
+
+			case "name":
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				v, err := management.ParseName(value)
+				if err != nil {
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid example.com/structural/internal/management.Name value for flag %s: %s", name, value)
+				}
+				c.name = management.Name(v)
 			default:
 				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
@@ -4125,13 +4135,31 @@ func (c *Pair) Execute(args []string) (err error) {
 		return nil
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Pair(errors.Name) management.Name
+		Pair(errors_2.Name, management.Name) error
 	})
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application pair", Method: "Pair"}
 	}
 
-	dispatcher.Pair(c.value)
+	actionErr := dispatcher.Pair(c.value, c.name)
+	if actionErr != nil {
+		var exitCode *cmd.ErrExitCode
+		if errors.As(actionErr, &exitCode) {
+			return actionErr
+		}
+		if errors.Is(actionErr, cmd.ErrPrintHelp) {
+			c.Usage()
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrHelp) {
+			fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
+			return nil
+		}
+		if errors.Is(actionErr, cmd.ErrUsage) {
+			return actionErr
+		}
+		return fmt.Errorf("pair failed: %w", actionErr)
+	}
 
 	return nil
 }
@@ -4146,11 +4174,20 @@ func (c *RootCmd) NewPair() *Pair {
 	set.SetOutput(v.outputStderr())
 
 	set.Func("value", "Shared named value.", func(s string) error {
-		parsed, err := errors.ParseName(s)
+		parsed, err := errors_2.ParseName(s)
 		if err != nil {
 			return err
 		}
-		v.value = errors.Name(parsed)
+		v.value = errors_2.Name(parsed)
+		return nil
+	})
+
+	set.Func("name", "Session name.", func(s string) error {
+		parsed, err := management.ParseName(s)
+		if err != nil {
+			return err
+		}
+		v.name = management.Name(parsed)
 		return nil
 	})
 	set.Usage = v.Usage
@@ -4199,14 +4236,15 @@ import (
 type testPairDispatcher struct {
 	called bool
 	arg0   errors.Name
+	arg1   management.Name
 }
 
-func (receiver *testPairDispatcher) Pair(arg0 errors.Name) management.Name {
+func (receiver *testPairDispatcher) Pair(arg0 errors.Name, arg1 management.Name) error {
 	receiver.called = true
 	receiver.arg0 = arg0
+	receiver.arg1 = arg1
 
-	var result management.Name
-	return result
+	return nil
 }
 
 func TestPair_Execute(t *testing.T) {
@@ -4230,6 +4268,10 @@ func TestPair_Execute(t *testing.T) {
 
 	if !reflect.DeepEqual(receiver.arg0, cmd.value) {
 		t.Errorf("action argument value = %#v, parsed value = %#v", receiver.arg0, cmd.value)
+	}
+
+	if !reflect.DeepEqual(receiver.arg1, cmd.name) {
+		t.Errorf("action argument name = %#v, parsed value = %#v", receiver.arg1, cmd.name)
 	}
 
 }
@@ -4539,8 +4581,7 @@ func (receiver *testReadDispatcher) Read(arg0 io.ReadCloser) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestRead_Execute(t *testing.T) {
@@ -5669,8 +5710,7 @@ func (receiver *testSaveDispatcher) Save(arg0 io.Writer) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestSave_Execute(t *testing.T) {
@@ -6187,8 +6227,7 @@ func (receiver *testSessionListDispatcher) SessionList(arg0 bool) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestSessionList_Execute(t *testing.T) {
@@ -6486,8 +6525,7 @@ func (receiver *testSessionSwitchDispatcher) SessionSwitch(arg0 management.Name)
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestSessionSwitch_Execute(t *testing.T) {
@@ -6799,8 +6837,7 @@ type testShellDispatcher struct {
 func (receiver *testShellDispatcher) Shell() error {
 	receiver.called = true
 
-	var result error
-	return result
+	return nil
 }
 
 func TestShell_Execute(t *testing.T) {
@@ -7175,8 +7212,7 @@ func (receiver *testWriteDispatcher) Write(arg0 *management.Resource, arg1 io.Wr
 	receiver.arg0 = arg0
 	receiver.arg1 = arg1
 
-	var result error
-	return result
+	return nil
 }
 
 func TestWrite_Execute(t *testing.T) {
@@ -7277,8 +7313,8 @@ func (defaultDispatcher) ContextShow(arg0 management.Context) {
 	cli.ShowContext(arg0)
 }
 
-func (defaultDispatcher) Count(arg0 management.Count) management.Count {
-	return cli.Count(arg0)
+func (defaultDispatcher) Count(arg0 management.Count) {
+	cli.Count(arg0)
 }
 
 func (defaultDispatcher) Echo(arg0 ...string) {
@@ -7293,12 +7329,12 @@ func (defaultDispatcher) HistoryScreen() {
 	cli.History()
 }
 
-func (defaultDispatcher) Inspect() struct{ Name management.Name } {
-	return cli.Inspect()
+func (defaultDispatcher) Inspect() {
+	cli.Inspect()
 }
 
-func (defaultDispatcher) Pair(arg0 errors.Name) management.Name {
-	return cli.Pair(arg0)
+func (defaultDispatcher) Pair(arg0 errors.Name, arg1 management.Name) error {
+	return cli.Pair(arg0, arg1)
 }
 
 func (defaultDispatcher) Read(arg0 io.ReadCloser) error {
@@ -7435,14 +7471,14 @@ Subcommands:
 {{- if .Recursive}}
     {{formatHelpRow $maxSize "context show" "Show inherited context."}}
 {{- end}}
-    {{formatHelpRow $maxSize "count" "Preserve named argument and return types."}}
+    {{formatHelpRow $maxSize "count" "Preserve a named argument type."}}
     {{formatHelpRow $maxSize "echo" "Echo words."}}
     {{formatHelpRow $maxSize "fail" "Preserve process error conventions."}}
     {{formatHelpRow $maxSize "history" ""}}
 {{- if .Recursive}}
     {{formatHelpRow $maxSize "history screen" "Show screen history."}}
 {{- end}}
-    {{formatHelpRow $maxSize "inspect" "Preserve anonymous return types."}}
+    {{formatHelpRow $maxSize "inspect" "Inspect the application."}}
     {{formatHelpRow $maxSize "pair" "Preserve types with colliding package names."}}
     {{formatHelpRow $maxSize "read" "Read a borrowed input stream."}}
     {{formatHelpRow $maxSize "run" "Application management."}}
@@ -7488,7 +7524,7 @@ Subcommands:
 {{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
 Usage: application count [flags...]
 
-Preserve named argument and return types.
+Preserve a named argument type.
 
 
 Flags:
@@ -7529,7 +7565,7 @@ Subcommands:
 {{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
 Usage: application inspect
 
-Preserve anonymous return types.
+Inspect the application.
 
 
 Flags:
@@ -7552,8 +7588,9 @@ Preserve types with colliding package names.
 
 
 Flags:
-    {{formatFlagRow 21 0 "--value errors.Name" "" "Shared named value."}}
-    {{formatFlagRow 21 0 "-h, --help" "" "Print this help message"}}
+    {{formatFlagRow 24 0 "--value errors.Name" "" "Shared named value."}}
+    {{formatFlagRow 24 0 "--name management.Name" "" "Session name."}}
+    {{formatFlagRow 24 0 "-h, --help" "" "Print this help message"}}
 -- expected/cmd/application/templates/read_usage.txt --
 {{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
 Usage: application read [flags...]
@@ -8945,8 +8982,7 @@ func (receiver *testNamedDispatcher) Named(arg0 errors.Name) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestNamed_Execute(t *testing.T) {
@@ -9280,8 +9316,7 @@ func (receiver *testNestedDispatcher) Nested(arg0 string, arg1 string, arg2 stri
 	receiver.arg1 = arg1
 	receiver.arg2 = arg2
 
-	var result error
-	return result
+	return nil
 }
 
 func TestNested_Execute(t *testing.T) {
@@ -9629,8 +9664,7 @@ func (receiver *testRemoteDispatcher) Remote(arg0 alt.Name, arg1 string, arg2 st
 	receiver.arg1 = arg1
 	receiver.arg2 = arg2
 
-	var result error
-	return result
+	return nil
 }
 
 func TestRemote_Execute(t *testing.T) {
@@ -10191,8 +10225,7 @@ func (receiver *testRootDispatcher) Root(arg0 string, arg1 string, arg2 string) 
 	receiver.arg1 = arg1
 	receiver.arg2 = arg2
 
-	var result error
-	return result
+	return nil
 }
 
 func TestRoot_Execute(t *testing.T) {

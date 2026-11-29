@@ -21,8 +21,7 @@ func (receiver *testWriteDispatcher) Write(arg0 *management.Resource, arg1 io.Wr
 	receiver.arg0 = arg0
 	receiver.arg1 = arg1
 
-	var result error
-	return result
+	return nil
 }
 
 func TestWrite_Execute(t *testing.T) {

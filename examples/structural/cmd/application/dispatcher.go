@@ -30,8 +30,8 @@ func (defaultDispatcher) ContextShow(arg0 management.Context) {
 	cli.ShowContext(arg0)
 }
 
-func (defaultDispatcher) Count(arg0 management.Count) management.Count {
-	return cli.Count(arg0)
+func (defaultDispatcher) Count(arg0 management.Count) {
+	cli.Count(arg0)
 }
 
 func (defaultDispatcher) Echo(arg0 ...string) {
@@ -46,12 +46,12 @@ func (defaultDispatcher) HistoryScreen() {
 	cli.History()
 }
 
-func (defaultDispatcher) Inspect() struct{ Name management.Name } {
-	return cli.Inspect()
+func (defaultDispatcher) Inspect() {
+	cli.Inspect()
 }
 
-func (defaultDispatcher) Pair(arg0 errors.Name) management.Name {
-	return cli.Pair(arg0)
+func (defaultDispatcher) Pair(arg0 errors.Name, arg1 management.Name) error {
+	return cli.Pair(arg0, arg1)
 }
 
 func (defaultDispatcher) Read(arg0 io.ReadCloser) error {

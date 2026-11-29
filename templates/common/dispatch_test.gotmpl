@@ -24,8 +24,7 @@ func ({{$test.ReceiverName}} *{{$test.ReceiverType}}) {{$test.Method}}{{$test.Si
     {{$test.ReceiverName}}.called = true
     {{range $test.Arguments}}{{$test.ReceiverName}}.{{.Name}} = {{.Name}}
     {{end}}
-    {{if $test.ResultType}}var result {{$test.ResultType}}
-    return result{{end}}
+    {{if $test.ReturnsError}}return nil{{end}}
 }
 {{end}}
 

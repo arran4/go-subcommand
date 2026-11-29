@@ -135,9 +135,7 @@ func (c *Count) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Count(management.Count) management.Count
-	})
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Count(management.Count) })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application count", Method: "Count"}
 	}

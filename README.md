@@ -507,6 +507,13 @@ The following Go types are supported for function parameters:
 *   Slices such as `[]string`: support repeatable flags.
 *   `error`: (Return value only) Your function can return an `error`, which will be propagated to the CLI exit code.
 
+**Since version:** unreleased. Annotated CLI actions must return no
+result or a single `error`, including a named error result. Non-error and multiple
+results are rejected in ordinary and separated generation. Providers and other
+supporting functions retain their existing result contracts. See the
+[action result guide](https://arran4.github.io/go-subcommand/docs/usage/defining-commands/#action-results)
+and [release notes](CHANGELOG.md).
+
 For I/O parameters, the literal values `stdin` and `stdout` are ordinary file paths; only `-` selects a standard stream. Files opened by generated code are closed on every exit path, while borrowed standard streams are never closed. Bare `*os.File` parameters are rejected for implicit CLI binding because their intended access mode is ambiguous; use the appropriate reader/writer interface or configure an explicit provider.
 
 ## Advanced Usage
@@ -1083,8 +1090,14 @@ Both modes generate root and subcommand tests. Separated tests use test-only
 structural receivers to check routing, invocation and parsed values, plus help,
 unknown flags and missing methods. Execution cases requiring arbitrary custom
 values or business dependencies explicitly skip and need application fixtures.
-Actions support zero or one result: `error` is handled normally and other
-results are discarded by `Execute`. Multiple action results remain unsupported.
+Annotated actions must return no result or a single `error`, including named
+error results such as `(err error)`. Generation rejects non-error and multiple
+results in both modes. Write output in the action body; return a typed
+`cmd.ErrExitCode` through `error` when an explicit exit status is needed.
+Providers, `Requires` functions, initializers, custom parsers and ordinary
+application functions retain their existing result contracts. See the
+[action result guide](https://arran4.github.io/go-subcommand/docs/usage/defining-commands/#action-results)
+and [unreleased release notes](CHANGELOG.md).
 
 See the [complete integration guide](https://arran4.github.io/go-subcommand/docs/advanced/structural-dispatch/)
 and the [standalone example](examples/structural/) for annotated actions, partial

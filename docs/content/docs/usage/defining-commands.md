@@ -45,3 +45,66 @@ The first invocation prints `create alice`. The blank line after the metadata-on
 **Since version:** v0.0.32 supports explicit functionless [command metadata](../../advanced/command-metadata/) and [no-command policy](../../advanced/no-command-policy/). Leaf help after positionals was corrected in v0.0.33.
 
 Short descriptions follow the command path; later prose provides extended help. Built-in help, usage and version should not execute business actions. See the [examples catalogue](../examples/).
+
+
+## Action results
+
+**Since version:** unreleased. The v0.0.34 generator does not enforce this complete
+restriction. Use an implementation checkout until a release includes it.
+
+An annotated CLI action must return no result or a single `error`. A named error
+result, such as `(err error)`, is accepted. String, integer, named non-error,
+interface, pointer, slice, anonymous and multiple results are rejected during
+generation in both ordinary and separated modes.
+
+For example, use this complete `commands.go` in a fresh module:
+
+```go
+package commands
+
+import "fmt"
+
+// Greet is a subcommand `app greet` -- Greet a person.
+// Flags:
+//
+//	name: --name Person to greet.
+func Greet(name string) (err error) {
+    if name == "" {
+        return fmt.Errorf("name must not be blank")
+    }
+    fmt.Println("Hello,", name)
+    return nil
+}
+
+// Status is a subcommand `app status` -- Show readiness.
+func Status() { fmt.Println("ready") }
+```
+
+Generate with the checkout's built binary, then invoke the application:
+
+```sh
+# From the implementation checkout:
+go build -o /tmp/gosubc ./cmd/gosubc
+# From a fresh directory containing commands.go:
+go mod init example.com/action-results
+go mod edit -go=1.22
+/tmp/gosubc generate --emit-go-generate=false
+go run ./cmd/app greet --name Ada
+go run ./cmd/app status
+```
+
+```text
+Hello, Ada
+ready
+```
+
+To migrate a value-returning action, write output in the action body and return
+an error when execution fails. Integer results are not exit statuses. Return a
+[typed exit-code error](../../advanced/generated-errors/) through `error` when an
+explicit process status is needed. `cmd.ErrExitCode` behavior is preserved.
+
+This validation applies to annotated actions. Providers, `Requires` functions,
+initializers, custom parsers, and ordinary application functions retain their
+existing result contracts, including value/error tuples where supported. See the
+[runnable structural example](../examples/) for named argument
+types, parsers and providers in the same application.

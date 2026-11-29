@@ -76,13 +76,12 @@ func Arguments(verbose bool, count int, delay time.Duration, label *string, item
 	fmt.Printf("arguments:verbose=%t count=%d delay=%s label=%s items=%v name=%s\n", verbose, count, delay, labelValue, items, name)
 }
 
-// Count is a subcommand `application count` -- Preserve named argument and return types.
+// Count is a subcommand `application count` -- Preserve a named argument type.
 // Flags:
 //
 //	count: (parser: "example.com/structural/internal/management".ParseCount) --count Count value.
-func Count(count management.Count) management.Count {
+func Count(count management.Count) {
 	fmt.Printf("count:%d\n", count)
-	return count
 }
 
 // Write is a subcommand `application write` -- Write using an owned or borrowed stream.
@@ -93,10 +92,9 @@ func Count(count management.Count) management.Count {
 //	out: (default: "-") --out Output stream.
 func Write(resource *management.Resource, out io.WriteCloser) error { return management.Write(out) }
 
-// Inspect is a subcommand `application inspect` -- Preserve anonymous return types.
-func Inspect() struct{ Name management.Name } {
+// Inspect is a subcommand `application inspect` -- Inspect the application.
+func Inspect() {
 	fmt.Println("standalone:inspect")
-	return struct{ Name management.Name }{Name: "standalone"}
 }
 
 // Read is a subcommand `application read` -- Read a borrowed input stream.
@@ -136,4 +134,8 @@ func Save(out io.Writer) error { return management.Write(out) }
 // Flags:
 //
 //	value: (parser: "example.com/structural/internal/other".ParseName) --value Shared named value.
-func Pair(value errors.Name) management.Name { return management.Name(value) }
+//	name: (parser: "example.com/structural/internal/management".ParseName) --name Session name.
+func Pair(value errors.Name, name management.Name) error {
+	fmt.Printf("pair:%s:%s\n", value, name)
+	return nil
+}

@@ -13,8 +13,7 @@ type testShellDispatcher struct {
 func (receiver *testShellDispatcher) Shell() error {
 	receiver.called = true
 
-	var result error
-	return result
+	return nil
 }
 
 func TestShell_Execute(t *testing.T) {

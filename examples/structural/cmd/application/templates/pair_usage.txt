@@ -5,5 +5,6 @@ Preserve types with colliding package names.
 
 
 Flags:
-    {{formatFlagRow 21 0 "--value errors.Name" "" "Shared named value."}}
-    {{formatFlagRow 21 0 "-h, --help" "" "Print this help message"}}
+    {{formatFlagRow 24 0 "--value errors.Name" "" "Shared named value."}}
+    {{formatFlagRow 24 0 "--name management.Name" "" "Session name."}}
+    {{formatFlagRow 24 0 "-h, --help" "" "Print this help message"}}

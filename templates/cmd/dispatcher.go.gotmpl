@@ -17,6 +17,6 @@ package main
 type defaultDispatcher struct{}
 {{range .Actions}}
 func (defaultDispatcher) {{.Method}}{{.Signature}} {
-    {{if .Returns}}return {{end}}{{.Call}}
+    {{if .ReturnsError}}return {{end}}{{.Call}}
 }
 {{end}}

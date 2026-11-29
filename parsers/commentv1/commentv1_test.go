@@ -1,6 +1,8 @@
 package commentv1
 
 import (
+	_ "embed"
+	"fmt"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -8,6 +10,78 @@ import (
 	"github.com/arran4/go-subcommand/model"
 	"github.com/arran4/go-subcommand/parsers"
 )
+
+//go:embed testdata/action_helpers.go
+var actionHelpersSource string
+
+func TestCommentParserActionResults(t *testing.T) {
+	for _, tc := range []struct {
+		name, signature, body  string
+		accepted, returnsError bool
+	}{
+		{"void", "", "", true, false},
+		{"error", "error", "return nil", true, true},
+		{"named error", "(err error)", "return nil", true, true},
+		{"parenthesized error", "(err (error))", "return nil", true, true},
+		{"string", "string", "return \"value\"", false, false},
+		{"int", "int", "return 7", false, false},
+		{"named string", "(value string)", "return \"value\"", false, false},
+		{"named type", "Value", "return Value(\"value\")", false, false},
+		{"pointer", "*string", "return nil", false, false},
+		{"slice", "[]string", "return nil", false, false},
+		{"interface", "interface{}", "return nil", false, false},
+		{"anonymous", "struct{ Name string }", "return struct{ Name string }{}", false, false},
+		{"value and error", "(string, error)", "return \"value\",nil", false, false},
+		{"grouped errors", "(first, second error)", "return nil,nil", false, false},
+	} {
+		for _, comment := range []string{
+			"// Run is a subcommand `app` -- Root action.",
+			"/* Run is a subcommand `app nested` -- Nested action. */",
+			"// Run is a subcommand that runs the action.",
+		} {
+			t.Run(tc.name+"/"+comment, func(t *testing.T) {
+				source := fmt.Sprintf("package app\ntype Value string\n%s\nfunc Run() %s { %s }\n", comment, tc.signature, tc.body)
+				files := fstest.MapFS{
+					"go.mod": {Data: []byte("module example.com/actions\n\ngo 1.22\n")},
+					"app.go": {Data: []byte(source)},
+				}
+				data, err := (&CommentParser{}).Parse(files, ".", nil)
+				if !tc.accepted {
+					if err == nil || !strings.Contains(err.Error(), "function Run: annotated CLI actions must return no result or a single error") {
+						t.Fatalf("expected action-result diagnostic, got %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				root := data.Commands[0]
+				got := root.ReturnsError
+				if len(root.SubCommands) > 0 {
+					got = root.SubCommands[0].ReturnsError
+				}
+				if got != tc.returnsError {
+					t.Fatalf("ReturnsError=%t, want %t", got, tc.returnsError)
+				}
+			})
+		}
+	}
+}
+
+func TestCommentParserActionResultsDoNotRestrictHelpers(t *testing.T) {
+	files := fstest.MapFS{
+		"go.mod": {Data: []byte("module example.com/helpers\n\ngo 1.22\n")},
+		"app.go": {Data: []byte(actionHelpersSource)},
+	}
+	data, err := (&CommentParser{}).Parse(files, ".", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := data.Commands[0]
+	if !root.ReturnsError || len(root.SubCommands) != 0 || len(root.SharedProviders) != 2 {
+		t.Fatalf("action/helper parsing changed: %#v", root)
+	}
+}
 
 func TestCommentParser_RespectsBuildConstraints(t *testing.T) {
 	files := fstest.MapFS{

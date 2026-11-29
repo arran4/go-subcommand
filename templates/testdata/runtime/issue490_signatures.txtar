@@ -1,6 +1,6 @@
 Action signature compatibility. Each input is an independent source-comment
 application; the harness generates root and nested forms in both modes.
-Non-error results are intentionally not printed or returned by Execute.
+Only no results or one error result are accepted; other results fail before writing.
 -- input/void.go --
 package operations
 import "fmt"
@@ -56,6 +56,57 @@ import "fmt"
 type Result string
 // Run is a subcommand `probe`.
 func Run() (value Result,err error) { fmt.Println("called"); return Result("discarded"),nil }
+-- input/integer.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() int { return 7 }
+-- input/boolean.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() bool { return true }
+-- input/pointer.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() *string { return nil }
+-- input/slice.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() []string { return nil }
+-- input/map.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() map[string]int { return nil }
+-- input/interface.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() interface{} { return nil }
+-- input/anonymous.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() struct{ Name string } { return struct{ Name string }{Name:"discarded"} }
+-- input/function.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() func() { return func() {} }
+-- input/grouped_errors.go --
+package operations
+// Run is a subcommand `probe`.
+func Run() (first, second error) { return nil,nil }
+-- input/error_nil.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() error { fmt.Println("called"); return nil }
+-- input/exit_code.go --
+package operations
+import ("fmt"; "example.com/signatures/cmd")
+// Run is a subcommand `probe`.
+func Run() error { fmt.Println("called"); return &cmd.ErrExitCode{Code:7} }
+-- input/parenthesized_error.go --
+package operations
+import "fmt"
+// Run is a subcommand `probe`.
+func Run() (err (error)) { fmt.Println("called"); return nil }
 -- expected/matrix.json --
 [
   {
@@ -70,8 +121,7 @@ func Run() (value Result,err error) { fmt.Println("called"); return Result("disc
   },
   {
     "Name": "string",
-    "Accepted": true,
-    "Status": 0
+    "Accepted": false
   },
   {
     "Name": "string_error",
@@ -91,13 +141,11 @@ func Run() (value Result,err error) { fmt.Println("called"); return Result("disc
   },
   {
     "Name": "named_string",
-    "Accepted": true,
-    "Status": 0
+    "Accepted": false
   },
   {
     "Name": "named_type",
-    "Accepted": true,
-    "Status": 0
+    "Accepted": false
   },
   {
     "Name": "named_error",
@@ -107,5 +155,56 @@ func Run() (value Result,err error) { fmt.Println("called"); return Result("disc
   {
     "Name": "named_multiple",
     "Accepted": false
+  },
+  {
+    "Name": "integer",
+    "Accepted": false
+  },
+  {
+    "Name": "boolean",
+    "Accepted": false
+  },
+  {
+    "Name": "pointer",
+    "Accepted": false
+  },
+  {
+    "Name": "slice",
+    "Accepted": false
+  },
+  {
+    "Name": "map",
+    "Accepted": false
+  },
+  {
+    "Name": "interface",
+    "Accepted": false
+  },
+  {
+    "Name": "anonymous",
+    "Accepted": false
+  },
+  {
+    "Name": "function",
+    "Accepted": false
+  },
+  {
+    "Name": "grouped_errors",
+    "Accepted": false
+  },
+  {
+    "Name": "error_nil",
+    "Accepted": true,
+    "Status": 0
+  },
+  {
+    "Name": "exit_code",
+    "Accepted": true,
+    "Status": 7
+  },
+  {
+    "Name": "parenthesized_error",
+    "Accepted": true,
+    "Status": 0
   }
 ]

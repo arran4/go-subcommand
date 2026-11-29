@@ -14,12 +14,10 @@ type testCountDispatcher struct {
 	arg0   management.Count
 }
 
-func (receiver *testCountDispatcher) Count(arg0 management.Count) management.Count {
+func (receiver *testCountDispatcher) Count(arg0 management.Count) {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result management.Count
-	return result
 }
 
 func TestCount_Execute(t *testing.T) {

@@ -20,8 +20,7 @@ func (receiver *testRootDispatcher) Root(arg0 string, arg1 string, arg2 string) 
 	receiver.arg1 = arg1
 	receiver.arg2 = arg2
 
-	var result error
-	return result
+	return nil
 }
 
 func TestRoot_Execute(t *testing.T) {

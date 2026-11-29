@@ -18,8 +18,7 @@ func (receiver *testSessionSwitchDispatcher) SessionSwitch(arg0 management.Name)
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestSessionSwitch_Execute(t *testing.T) {

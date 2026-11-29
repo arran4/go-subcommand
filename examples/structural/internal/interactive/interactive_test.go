@@ -38,9 +38,8 @@ func (r *fullReceiver) Save(out io.Writer) error {
 func (*fullReceiver) Echo(words ...string) {
 	management.Events = append(management.Events, strings.Join(words, "/"))
 }
-func (*fullReceiver) Count(count management.Count) management.Count {
+func (*fullReceiver) Count(count management.Count) {
 	management.Events = append(management.Events, "count")
-	return count
 }
 func (*fullReceiver) Root(context management.Context) {
 	if context.Label != "embedded" {
@@ -53,9 +52,8 @@ func (*fullReceiver) ContextShow(context management.Context) {
 	management.Events = append(management.Events, "context:"+context.Label)
 }
 
-func (*fullReceiver) Inspect() struct{ Name management.Name } {
+func (*fullReceiver) Inspect() {
 	management.Events = append(management.Events, "inspect")
-	return struct{ Name management.Name }{Name: "embedded"}
 }
 func (*fullReceiver) Read(in io.ReadCloser) error {
 	_, err := io.ReadAll(in)
@@ -63,7 +61,10 @@ func (*fullReceiver) Read(in io.ReadCloser) error {
 }
 func (*fullReceiver) Fail(kind string) error { return fmt.Errorf("receiver action failed") }
 
-func (*fullReceiver) Pair(value other.Name) management.Name { return management.Name(value) }
+func (*fullReceiver) Pair(value other.Name, name management.Name) error {
+	management.Events = append(management.Events, "pair:"+string(value)+":"+string(name))
+	return nil
+}
 
 type borrowed struct {
 	bytes.Buffer
@@ -208,8 +209,11 @@ func TestLifecycleAndSignatures(t *testing.T) {
 	if want := []string{"one/two", "count", "root", "root", "context:embedded", "inspect"}; !reflect.DeepEqual(management.Events, want) {
 		t.Fatal(management.Events)
 	}
-	if err := Execute(r, streams, []string{"pair"}); err != nil {
+	if err := Execute(r, streams, []string{"pair", "--value", "first", "--name", "second"}); err != nil {
 		t.Fatal(err)
+	}
+	if got := management.Events[len(management.Events)-1]; got != "pair:first:second" {
+		t.Fatal(got)
 	}
 	for _, args := range [][]string{{"write", "--out", filepath.Join(t.TempDir(), "owned")}, {"save", filepath.Join(t.TempDir(), "owned")}} {
 		if err := Execute(r, streams, args); err != nil {

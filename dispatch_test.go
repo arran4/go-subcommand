@@ -97,6 +97,8 @@ func TestStructuralDispatch(t *testing.T) {
 				{[]string{"session", "switch", "work"}, "standalone:switch work\n"},
 				{[]string{"echo", "a", "b"}, "a/b\n"},
 				{[]string{"count", "--count", "3"}, "count:3\n"},
+				{[]string{"pair", "--value", "first", "--name", "second"}, "pair:first:second\n"},
+				{[]string{"inspect"}, "standalone:inspect\n"},
 				{[]string{}, "standalone:root\n"},
 				{[]string{"shell"}, "embedded:list session=initial all=true calls=1\nembedded:list session=work all=false calls=2\nexternal decision: application history screen (HistoryScreen)\n"},
 			}
@@ -180,10 +182,10 @@ func TestDispatchDiagnostics(t *testing.T) {
 		{"path-collision.go", "SessionList collides"},
 		{"root-collision.go", "Root collides"},
 		{"private-type.go", "inaccessible dispatcher signature type"},
-		{"private-interface.go", "inaccessible dispatcher signature type"},
-		{"private-struct.go", "inaccessible dispatcher signature type"},
-		{"error-position.go", "multiple return values"},
-		{"multiple-errors.go", "multiple return values"},
+		{"private-interface.go", "annotated CLI actions must return no result or a single error"},
+		{"private-struct.go", "annotated CLI actions must return no result or a single error"},
+		{"error-position.go", "annotated CLI actions must return no result or a single error"},
+		{"multiple-errors.go", "annotated CLI actions must return no result or a single error"},
 		{"main-action.go", "action in package main"},
 		{"error-type-collision.go", "generated command type conflicts"},
 	} {
@@ -441,7 +443,7 @@ func TestDispatchActionSignatures(t *testing.T) {
 					writer := NewCollectingFileWriter()
 					err := GenerateWithFS(module, writer, ".", "", "commentv1", nil, false, false, nil, false, false, "", "", "", GenerateOptions{SeparateDispatch: separated})
 					if !tc.Accepted {
-						if err == nil || !strings.Contains(err.Error(), "multiple return values") {
+						if err == nil || !strings.Contains(err.Error(), "annotated CLI actions must return no result or a single error") {
 							t.Fatalf("expected signature rejection, got %v", err)
 						}
 						if len(writer.Files) != 0 {
@@ -462,12 +464,7 @@ func TestDispatchActionSignatures(t *testing.T) {
 					}
 					testGeneratedModule(t, dir, "")
 					testGeneratedModule(t, dir, "go1.22.12")
-					binary := filepath.Join(dir, "probe")
-					build := exec.Command("go", "build", "-o", binary, "./cmd/probe")
-					build.Dir = dir
-					if out, err := build.CombinedOutput(); err != nil {
-						t.Fatalf("build: %v %s", err, out)
-					}
+					binary := buildGeneratedGo122Binary(t, dir, filepath.Join(dir, "probe"), "./cmd/probe")
 					args := []string{}
 					if nested {
 						args = append(args, "nested")
@@ -491,7 +488,7 @@ func TestDispatchActionSignatures(t *testing.T) {
 					if tc.Status == 1 && !strings.Contains(stderr.String(), "expected failure") {
 						t.Fatal(stderr.String())
 					}
-					if tc.Status == 0 && stderr.Len() != 0 {
+					if tc.Status != 1 && stderr.Len() != 0 {
 						t.Fatal(stderr.String())
 					}
 				})

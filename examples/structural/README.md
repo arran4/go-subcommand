@@ -43,8 +43,8 @@ is the application's compiler requirement; running the generator requires Go
 
 The interactive tests cover help, aliases, typed missing methods, invalid argv,
 provider/guard failure and order, cleanup, fresh roots, constructor context,
-borrowed input/output, variadics, single named results and exact anonymous return
-types. Multiple action results remain unsupported. Generated root and subcommand
+borrowed input/output, variadics and exact named argument types. Annotated actions
+return no result or one `error`; non-error and multiple results are rejected. Generated root and subcommand
 tests use private structural receivers to verify parsed arguments and invocation;
 execution cases requiring custom inputs or business dependencies explicitly skip. Use the [integration guide](https://arran4.github.io/go-subcommand/docs/advanced/structural-dispatch/)
 for receiver nil semantics, safe fallback and package organization.
@@ -77,3 +77,18 @@ the remote invocation's output and generated-test limitations. `TestDispatchSupp
 compiles and runs this source in ordinary and separated modes with all three
 parser backends and Go 1.22.12. `TestStructuralDispatch` tests the full embedded
 application, including generated tests and a custom dispatcher package name.
+
+`Count` keeps its named `management.Count` argument. `Pair` keeps two distinct
+named argument types from packages whose qualifiers must remain correct:
+
+```sh
+GOTOOLCHAIN=go1.22.12 go run ./cmd/application pair --value first --name second
+```
+
+```text
+pair:first:second
+```
+
+The action writes this output itself and returns `nil`. Generated test receivers
+returning `error` also simply return `nil`. Providers and custom parsers still
+return their values and errors normally.

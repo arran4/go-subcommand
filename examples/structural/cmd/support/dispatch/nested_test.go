@@ -20,8 +20,7 @@ func (receiver *testNestedDispatcher) Nested(arg0 string, arg1 string, arg2 stri
 	receiver.arg1 = arg1
 	receiver.arg2 = arg2
 
-	var result error
-	return result
+	return nil
 }
 
 func TestNested_Execute(t *testing.T) {

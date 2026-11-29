@@ -234,10 +234,12 @@ both canonical paths; names never gain arbitrary numeric suffixes.
 
 Each selected action uses one inline structural assertion before its existing
 execution pipeline. The default adapter forwards the exact Go signature,
-including named parameters, variadic arguments and return types. `Execute`
-accepts actions with zero or one result. `Execute` discards a non-error result;
-a single `error` retains the existing help, usage, explicit-exit and action-error
-behavior. Multiple action results remain unsupported in both modes. Unexported signature types/members and
+including named parameters and variadic arguments. Annotated actions must return
+no result or one `error`; named error results such as `(err error)` are accepted.
+Non-error and multiple results are generation errors in both modes. Write output
+in the action body. A single error retains the existing help, usage, explicit-exit
+and action-error behavior, including `cmd.ErrExitCode`. Supporting functions keep
+their existing result contracts; see [action results](../../usage/defining-commands/#action-results). Unexported signature types/members and
 types defined in `package main` cannot form a reusable public method contract
 and produce diagnostics. Action functions in `package main` must belong to
 the generated executable package; put other entry actions in an importable
@@ -338,7 +340,8 @@ remote:remote:work:remote-resource:remote-default
 ## Generated tests
 
 Both modes emit one test file per root and subcommand. Separated tests supply
-private test-only receivers with exact action signatures and zero-valued results.
+private test-only receivers with exact action signatures. Error-returning methods
+use `return nil`.
 Each invocation constructs a fresh root, checks that the selected method ran,
 and compares captured arguments with the parsed fields and known input values.
 The `arguments` and `echo` commands exercise flags, positionals, pointers, slices,

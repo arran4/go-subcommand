@@ -13,14 +13,15 @@ import (
 type testPairDispatcher struct {
 	called bool
 	arg0   errors.Name
+	arg1   management.Name
 }
 
-func (receiver *testPairDispatcher) Pair(arg0 errors.Name) management.Name {
+func (receiver *testPairDispatcher) Pair(arg0 errors.Name, arg1 management.Name) error {
 	receiver.called = true
 	receiver.arg0 = arg0
+	receiver.arg1 = arg1
 
-	var result management.Name
-	return result
+	return nil
 }
 
 func TestPair_Execute(t *testing.T) {
@@ -44,6 +45,10 @@ func TestPair_Execute(t *testing.T) {
 
 	if !reflect.DeepEqual(receiver.arg0, cmd.value) {
 		t.Errorf("action argument value = %#v, parsed value = %#v", receiver.arg0, cmd.value)
+	}
+
+	if !reflect.DeepEqual(receiver.arg1, cmd.name) {
+		t.Errorf("action argument name = %#v, parsed value = %#v", receiver.arg1, cmd.name)
 	}
 
 }

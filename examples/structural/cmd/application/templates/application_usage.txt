@@ -10,14 +10,14 @@ Subcommands:
 {{- if .Recursive}}
     {{formatHelpRow $maxSize "context show" "Show inherited context."}}
 {{- end}}
-    {{formatHelpRow $maxSize "count" "Preserve named argument and return types."}}
+    {{formatHelpRow $maxSize "count" "Preserve a named argument type."}}
     {{formatHelpRow $maxSize "echo" "Echo words."}}
     {{formatHelpRow $maxSize "fail" "Preserve process error conventions."}}
     {{formatHelpRow $maxSize "history" ""}}
 {{- if .Recursive}}
     {{formatHelpRow $maxSize "history screen" "Show screen history."}}
 {{- end}}
-    {{formatHelpRow $maxSize "inspect" "Preserve anonymous return types."}}
+    {{formatHelpRow $maxSize "inspect" "Inspect the application."}}
     {{formatHelpRow $maxSize "pair" "Preserve types with colliding package names."}}
     {{formatHelpRow $maxSize "read" "Read a borrowed input stream."}}
     {{formatHelpRow $maxSize "run" "Application management."}}

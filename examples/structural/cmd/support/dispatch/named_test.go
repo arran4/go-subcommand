@@ -18,8 +18,7 @@ func (receiver *testNamedDispatcher) Named(arg0 errors.Name) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestNamed_Execute(t *testing.T) {

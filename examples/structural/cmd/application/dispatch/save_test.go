@@ -17,8 +17,7 @@ func (receiver *testSaveDispatcher) Save(arg0 io.Writer) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestSave_Execute(t *testing.T) {

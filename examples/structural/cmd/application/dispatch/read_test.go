@@ -17,8 +17,7 @@ func (receiver *testReadDispatcher) Read(arg0 io.ReadCloser) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 
-	var result error
-	return result
+	return nil
 }
 
 func TestRead_Execute(t *testing.T) {
