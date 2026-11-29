@@ -1075,7 +1075,7 @@ func (r *depResolver) resolveFunctionInputs(
 	inputs := make([]DependencyInput, 0, len(sigParams))
 	for _, sp := range sigParams {
 		if sp.IsVariadic {
-			if _, source := r.findNearestParam(execScope, sp.Name); source == nil || !source.MixedFlag {
+			if _, source := r.findNearestParam(execScope, sp.Name); !mixedMode(execScope.params) || source == nil || !source.IsMixedValueSource() {
 				continue
 			}
 		}
@@ -1129,7 +1129,7 @@ func (r *depResolver) resolveExplicitInput(
 		if !param.HasExplicitCLISpec && !param.IsBuiltinCLIType() && !param.HasConstructor() && !param.IsFlagPresence() && !param.IsUnmatchedArgv {
 			return DependencyInput{}, declErr(filename, line, execScope, "requirement %s argument %q references unbound dependency parameter %q (%s)", formatFuncRefName(fnRef), argName, param.Name, param.Type)
 		}
-		if param.MixedFlag && expectedSig != nil {
+		if mixedMode(execScope.params) && param.IsMixedValueSource() && expectedSig != nil {
 			return resolveMixedDependencyInput(ownerScope, param, *expectedSig, filename, line, execScope)
 		}
 		paramType := paramCanonicalType(param)
@@ -1186,7 +1186,7 @@ func (r *depResolver) resolveImplicitInput(
 	filename string,
 	line int,
 ) (DependencyInput, error) {
-	if owner, source := r.findNearestParam(execScope, sigParam.Name); source != nil && source.MixedFlag {
+	if owner, source := r.findNearestParam(execScope, sigParam.Name); mixedMode(execScope.params) && source != nil && source.IsMixedValueSource() {
 		return resolveMixedDependencyInput(owner, source, sigParam, filename, line, execScope)
 	}
 	targetType := sigParam.CanonicalTypeKey

@@ -39,9 +39,10 @@ type Timeout time.Duration
 //	profile: --profile Profile.
 //	unused: --unused Root-only flag.
 //	rootMode: -m --mode --root-mode Root mode.
+//	sharedTag: (parser: ParseTag) --shared-tag Canonical tag.
 //	label: (as: Label; default: "fallback") --label Label.
 //	opts: ... Root words.
-func Root(profile, unused, rootMode string, opts ...any) {
+func Root(profile, unused, rootMode string, sharedTag Tag, opts ...any) {
 	fmt.Printf("root profile=%s unused=%s\n", profile, unused)
 	printValues(opts)
 }
@@ -129,8 +130,8 @@ func BuildSlice(tag []Tag) (*Config, error) { return BuildConfig(tag...) }
 //
 // Flags:
 //
-//	cfg: (generator: BuildConfig(tag)) Config.
-//	tag: (as: Tag) --tag Tag.
+//	cfg: (generator: BuildConfig(sharedTag)) Config.
+//	sharedTag: (as: Tag; from parent)
 //	opts: ... Files.
 func Aggregate(cfg *Config, opts ...any) error {
 	printValues(opts)
@@ -273,7 +274,7 @@ func printValues(values []any) {
   {"args":["legacy","first","--tag=word","--","--literal"],"backends":["gnu","go-flag"],"stdout":"legacy=[\"first\" \"--tag=word\" \"--\" \"--literal\"] tag=\"\"\n"},
   {"args":["legacy","first","--tag=word","--","--literal"],"backends":["plus-minus"],"stdout":"legacy=[\"first\" \"--literal\"] tag=\"word\"\n"},
   {"args":["raw","one","--foreign=1","two"],"stdout":"legacy unmatched=[\"one\" \"--foreign=1\" \"two\"]\n"},
-  {"args":["aggregate","--tag=a","file","--tag=b"],"stdout":"build=[\"a\" \"b\"]\nmixed.Tag=a\nstring=file\nmixed.Tag=b\nclose=[\"a\" \"b\"]\n"},
+  {"args":["--shared-tag=a","aggregate","file","--shared-tag=b"],"stdout":"build=[\"a\" \"b\"]\nmixed.Tag=a\nstring=file\nmixed.Tag=b\nclose=[\"a\" \"b\"]\n"},
   {"args":["verify","file"],"stdout":"build=[\"blue\"]\nmixed.Tag=blue\nstring=file\nclose=[\"blue\"]\n"},
   {"args":["verify","--tag=a","file","--tag=b"],"status":1,"stderrContains":"takes a single value"},
   {"args":["shared","--tag=a","file","--tag=b"],"stdout":"build=[\"a\" \"b\"]\nmixed.Tag=a\nstring=file\nmixed.Tag=b\nclose=[\"a\" \"b\"]\n"},
@@ -460,12 +461,10 @@ var _ Cmd = (*Aggregate)(nil)
 
 type Aggregate struct {
 	*RootCmd
-	Flags           *flag.FlagSet
-	cfg             *mixed.Config
-	opts            []any
-	tag             mixed.Tag
-	mixedValues_tag []mixed.Tag
-	SubCommands     map[string]func() Cmd
+	Flags       *flag.FlagSet
+	cfg         *mixed.Config
+	opts        []any
+	SubCommands map[string]func() Cmd
 }
 
 type UsageDataAggregate struct {
@@ -637,7 +636,7 @@ func (c *Aggregate) execute(args []string, plan *mixedPlan) (err error) {
 		return err
 	}
 	{
-		v, err := mixed.BuildConfig(c.mixedValues_tag...)
+		v, err := mixed.BuildConfig(c.RootCmd.mixedValues_sharedTag...)
 		if err != nil {
 			return fmt.Errorf("failed to generate cfg: %w", err)
 		}
@@ -719,33 +718,10 @@ func (c *Aggregate) dispatchMixed(plan *mixedPlan) error {
 }
 
 func (c *Aggregate) resetMixed() {
-	{
-		var zero mixed.Tag
-		c.tag = zero
-		c.mixedValues_tag = nil
-	}
 }
 
 func (c *Aggregate) bindMixed(event mixedEvent, invocationCleanups *[]func() error) (any, func() error, error) {
 	switch event.key.name {
-	case "tag":
-		if event.flag.Name == "" {
-			return nil, nil, nil
-		}
-		var value mixed.Tag
-		{
-			{
-				{
-					v := event.flag.Value
-					value = mixed.Tag(v)
-				}
-			}
-		}
-		return value, func() error {
-			c.mixedValues_tag = append(c.mixedValues_tag, value)
-			c.tag = value
-			return nil
-		}, nil
 	}
 	return nil, nil, fmt.Errorf("missing flag binding for %s", event.key.name)
 }
@@ -3895,14 +3871,17 @@ var mixedScopes = map[string]mixedScope{
 				boolean: false, optional: false, plusBare: false, plusValue: false, required: false, hasStagedDefault: false},
 			{key: mixedKey{"tool", "rootMode"}, short: []string{"m"}, long: []string{"rootMode", "root-mode", "mode"}, plusShort: []string{"m"}, plusLong: []string{"mode", "root-mode", "rootMode"},
 				boolean: false, optional: false, plusBare: false, plusValue: false, required: false, hasStagedDefault: false},
+			{key: mixedKey{"tool", "sharedTag"}, long: []string{"sharedTag", "shared-tag"}, plusLong: []string{"shared-tag", "sharedTag"},
+				boolean: false, optional: false, plusBare: false, plusValue: false, required: false, hasStagedDefault: false},
 			{key: mixedKey{"tool", "label"}, long: []string{"label"}, plusLong: []string{"label"},
 				boolean: false, optional: false, plusBare: false, plusValue: false, required: false, hasStagedDefault: false},
 		},
 		applicable: map[mixedKey]bool{
-			{"tool", "profile"}:  true,
-			{"tool", "unused"}:   true,
-			{"tool", "rootMode"}: true,
-			{"tool", "label"}:    true,
+			{"tool", "profile"}:   true,
+			{"tool", "unused"}:    true,
+			{"tool", "rootMode"}:  true,
+			{"tool", "sharedTag"}: true,
+			{"tool", "label"}:     true,
 		},
 		tail: []mixedKey{
 			{"tool", "label"},
@@ -3911,16 +3890,12 @@ var mixedScopes = map[string]mixedScope{
 	"tool aggregate": {
 		parent: "tool", backend: "gnu",
 		mode: true, unmatched: false, mixedTail: true, stringTail: false, slots: 0, minWords: 0, maxWords: 0,
-		flags: []mixedFlag{
-			{key: mixedKey{"tool aggregate", "tag"}, long: []string{"tag"}, plusLong: []string{"tag"},
-				boolean: false, optional: false, plusBare: false, plusValue: false, required: false, hasStagedDefault: false},
-		},
 		applicable: map[mixedKey]bool{
-			{"tool aggregate", "tag"}: true,
-			{"tool", "rootMode"}:      true,
+			{"tool", "sharedTag"}: true,
+			{"tool", "rootMode"}:  true,
 		},
 		tail: []mixedKey{
-			{"tool aggregate", "tag"},
+			{"tool", "sharedTag"},
 		},
 	},
 	"tool collect": {
@@ -5973,18 +5948,20 @@ func (e *ErrDispatcherMethodNotImplemented) Error() string {
 type RootCmd struct {
 	dispatcher interface{}
 	*flag.FlagSet
-	Commands map[string]func() Cmd
-	Version  string
-	Commit   string
-	Date     string
-	Stdin    io.Reader
-	Stdout   io.Writer
-	Stderr   io.Writer
-	profile  string
-	unused   string
-	rootMode string
-	opts     []any
-	label    mixed.Label
+	Commands              map[string]func() Cmd
+	Version               string
+	Commit                string
+	Date                  string
+	Stdin                 io.Reader
+	Stdout                io.Writer
+	Stderr                io.Writer
+	profile               string
+	unused                string
+	rootMode              string
+	sharedTag             mixed.Tag
+	mixedValues_sharedTag []mixed.Tag
+	opts                  []any
+	label                 mixed.Label
 
 	cleanups  []func() error
 	cleanupMu sync.Mutex
@@ -6421,7 +6398,7 @@ func (c *RootCmd) execute(args []string, plan *mixedPlan) (err error) {
 		}
 	}
 	dispatcher, ok := c.dispatcher.(interface {
-		Root(string, string, string, ...any)
+		Root(string, string, string, mixed.Tag, ...any)
 	})
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "tool", Method: "Root"}
@@ -6453,7 +6430,7 @@ func (c *RootCmd) execute(args []string, plan *mixedPlan) (err error) {
 		return err
 	}
 
-	dispatcher.Root(c.profile, c.unused, c.rootMode, c.opts...)
+	dispatcher.Root(c.profile, c.unused, c.rootMode, c.sharedTag, c.opts...)
 
 	return nil
 }
@@ -6468,6 +6445,7 @@ func (c *RootCmd) dispatchMixed(plan *mixedPlan) error {
 }
 
 func (c *RootCmd) resetMixed() {
+	c.mixedValues_sharedTag = nil
 	{
 		var zero mixed.Label
 		c.label = zero
@@ -6527,6 +6505,27 @@ func (c *RootCmd) bindMixed(event mixedEvent, invocationCleanups *[]func() error
 			c.rootMode = value
 			return nil
 		}, nil
+	case "sharedTag":
+		if event.flag.Name == "" {
+			return nil, nil, nil
+		}
+		var value mixed.Tag
+		{
+			{
+				{
+					v, err := mixed.ParseTag(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = mixed.Tag(v)
+				}
+			}
+		}
+		return value, func() error {
+			c.mixedValues_sharedTag = append(c.mixedValues_sharedTag, value)
+			c.sharedTag = value
+			return nil
+		}, nil
 	case "label":
 		var value mixed.Label
 		if event.flag.Name == "" {
@@ -6559,6 +6558,8 @@ package dispatch
 import (
 	"reflect"
 	"testing"
+
+	"example.com/mixed"
 )
 
 type testRootDispatcher struct {
@@ -6566,15 +6567,17 @@ type testRootDispatcher struct {
 	arg0   string
 	arg1   string
 	arg2   string
-	arg3   []any
+	arg3   mixed.Tag
+	arg4   []any
 }
 
-func (receiver *testRootDispatcher) Root(arg0 string, arg1 string, arg2 string, arg3 ...any) {
+func (receiver *testRootDispatcher) Root(arg0 string, arg1 string, arg2 string, arg3 mixed.Tag, arg4 ...any) {
 	receiver.called = true
 	receiver.arg0 = arg0
 	receiver.arg1 = arg1
 	receiver.arg2 = arg2
 	receiver.arg3 = arg3
+	receiver.arg4 = arg4
 
 }
 
@@ -6618,8 +6621,12 @@ func TestRoot_Execute(t *testing.T) {
 		t.Errorf("parsed rootMode = %#v, expected %#v", receiver.arg2, string("test"))
 	}
 
-	if !reflect.DeepEqual(receiver.arg3, cmd.opts) {
-		t.Errorf("action argument opts = %#v, parsed value = %#v", receiver.arg3, cmd.opts)
+	if !reflect.DeepEqual(receiver.arg3, cmd.sharedTag) {
+		t.Errorf("action argument sharedTag = %#v, parsed value = %#v", receiver.arg3, cmd.sharedTag)
+	}
+
+	if !reflect.DeepEqual(receiver.arg4, cmd.opts) {
+		t.Errorf("action argument opts = %#v, parsed value = %#v", receiver.arg4, cmd.opts)
 	}
 
 }
@@ -7628,8 +7635,8 @@ func (c *Shared) resetMixed() {
 	{
 		var zero mixed.Tag
 		c.tag = zero
-		c.mixedValues_tag = nil
 	}
+	c.mixedValues_tag = nil
 }
 
 func (c *Shared) bindMixed(event mixedEvent, invocationCleanups *[]func() error) (any, func() error, error) {
@@ -8164,8 +8171,8 @@ import (
 // defaultDispatcher forwards standalone commands to their annotated actions.
 type defaultDispatcher struct{}
 
-func (defaultDispatcher) Root(arg0 string, arg1 string, arg2 string, arg3 ...any) {
-	mixed.Root(arg0, arg1, arg2, arg3...)
+func (defaultDispatcher) Root(arg0 string, arg1 string, arg2 string, arg3 mixed.Tag, arg4 ...any) {
+	mixed.Root(arg0, arg1, arg2, arg3, arg4...)
 }
 
 func (defaultDispatcher) Aggregate(arg0 *mixed.Config, arg1 ...any) error {
@@ -8324,10 +8331,10 @@ Pass all named values to a variadic provider.
 
 
 `tool` Flags:
+    {{formatFlagRow 32 0 "--shared-tag Tag" "" "Canonical tag."}}
     {{formatFlagRow 32 0 "--root-mode, --mode, -m string" "" "Root mode."}}
 
 `aggregate` Flags:
-    {{formatFlagRow 32 0 "--tag mixed.Tag" "" "Tag."}}
     {{formatFlagRow 32 0 "-h, --help" "" "Print this help message"}}
 
 Positional Arguments:
@@ -8367,6 +8374,7 @@ Subcommands:
     {{formatFlagRow 34 21 "--profile string" "" "Profile."}}
     {{formatFlagRow 34 21 "--unused string" "" "Root-only flag."}}
     {{formatFlagRow 34 21 "--root-mode, --mode, -m string" "" "Root mode."}}
+    {{formatFlagRow 34 21 "--shared-tag Tag" "" "Canonical tag."}}
     {{formatFlagRow 34 21 "--label mixed.Label" "(default: fallback)" "Label."}}
 
 `deploy` Flags:
@@ -8402,6 +8410,7 @@ Ordinary string tail.
     {{formatFlagRow 32 21 "--profile string" "" "Profile."}}
     {{formatFlagRow 32 21 "--unused string" "" "Root-only flag."}}
     {{formatFlagRow 32 21 "--root-mode, --mode, -m string" "" "Root mode."}}
+    {{formatFlagRow 32 21 "--shared-tag Tag" "" "Canonical tag."}}
     {{formatFlagRow 32 21 "--label mixed.Label" "(default: fallback)" "Label."}}
 
 `legacy` Flags:
@@ -8439,6 +8448,7 @@ Legacy unmatched collector.
     {{formatFlagRow 32 21 "--profile string" "" "Profile."}}
     {{formatFlagRow 32 21 "--unused string" "" "Root-only flag."}}
     {{formatFlagRow 32 21 "--root-mode, --mode, -m string" "" "Root mode."}}
+    {{formatFlagRow 32 21 "--shared-tag Tag" "" "Canonical tag."}}
     {{formatFlagRow 32 21 "--label mixed.Label" "(default: fallback)" "Label."}}
 
 `raw` Flags:
@@ -8793,6 +8803,7 @@ Flags:
     {{formatFlagRow 32 21 "--profile string" "" "Profile."}}
     {{formatFlagRow 32 21 "--unused string" "" "Root-only flag."}}
     {{formatFlagRow 32 21 "--root-mode, --mode, -m string" "" "Root mode."}}
+    {{formatFlagRow 32 21 "--shared-tag Tag" "" "Canonical tag."}}
     {{formatFlagRow 32 21 "--label mixed.Label" "(default: fallback)" "Label."}}
 
 Positional Arguments:
@@ -8833,11 +8844,11 @@ Pass all named values to a variadic provider.
 
 .SH OPTIONS
 .TP
+.BR \-\-shared\-tag Tag
+Canonical tag.
+.TP
 .BR \-\-root\-mode, \-\-mode, \-m string
 Root mode.
-.TP
-.BR \-\-tag mixed.Tag
-Tag.
 .TP
 .BR \-h, \-\-help
 Print this help message
@@ -9195,6 +9206,9 @@ Root-only flag.
 .TP
 .BR \-\-root\-mode, \-\-mode, \-m string
 Root mode.
+.TP
+.BR \-\-shared\-tag Tag
+Canonical tag.
 .TP
 .BR \-\-label mixed.Label
 Label. (default: fallback)

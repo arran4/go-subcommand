@@ -83,10 +83,10 @@ func (c *{{if .IsAppRoot}}RootCmd{{else}}{{.SubCommandStructName}}{{end}}) reset
 	{
 		var zero {{.GeneratedType}}
 		c.{{.ValueFieldName}} = zero
-		{{- if .MixedAggregate }}
-		c.{{.MixedAggregateField}} = nil
-		{{- end }}
 	}
+	{{- end }}
+	{{- if .MixedAggregate }}
+	c.{{.MixedAggregateField}} = nil
 	{{- end }}
 	{{- end }}
 }

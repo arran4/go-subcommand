@@ -184,6 +184,9 @@ func enrichMixedLocalProviders(index *moduleIndex, cmd *model.Command) error {
 		return nil
 	}
 	bind := func(path, importPath string, params []*model.FunctionParameter, ancestors [][]*model.FunctionParameter) error {
+		if !slices.ContainsFunc(params, func(p *model.FunctionParameter) bool { return p.MixedTail || p.TypedUnmatched }) {
+			return nil
+		}
 		for _, p := range params {
 			if p.Inherited || p.Generator.Func == nil || len(p.Generator.Inputs) == 0 {
 				continue
@@ -202,7 +205,7 @@ func enrichMixedLocalProviders(index *moduleIndex, cmd *model.Command) error {
 						}
 					}
 				}
-				if source == nil || !source.MixedFlag {
+				if source == nil || !source.IsMixedValueSource() {
 					continue
 				}
 				if p.Generator.SignatureParams == nil {
@@ -319,6 +322,9 @@ func resolveMixedInheritance(cmd *model.Command) error {
 				}
 				if p.MixedFlag && (source.IsPositional || source.HasGenerator() || source.HasConstructor() || source.IsUnmatchedArgv || source.IsFlagPresence()) {
 					return fmt.Errorf("command %s: inherited mixed flag %s requires an ancestor CLI flag", sc.MixedPath(), p.Name)
+				}
+				if p.MixedFlag && !source.MixedFlag {
+					source.MixedInheritedSource = true
 				}
 				p.MixedOwnerPath, p.MixedOwnerAccessor, p.MixedOwnerField = found.path, found.accessor, source.Name
 			}

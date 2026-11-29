@@ -155,7 +155,7 @@ func mixedDependencyFlags(root string, v *mixedScopeView, params []*model.Functi
 				applies[owner] = true
 				v.Applies = append(v.Applies, owner)
 			}
-			if candidate.MixedFlag && !aggregate && !scalars[owner] {
+			if candidate.IsMixedValueSource() && !aggregate && !scalars[owner] {
 				scalars[owner] = true
 				v.ScalarInputs = append(v.ScalarInputs, owner)
 			}

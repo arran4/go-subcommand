@@ -503,6 +503,7 @@ type FunctionParameter struct {
 	MixedOwnerField    string `json:"-"`
 	MixedOwnerAccessor string `json:"-"`
 
+	MixedInheritedSource bool `json:"-"`
 	// IsUnmatchedArgv indicates that the parameter receives otherwise-unrecognized argv tokens.
 	IsUnmatchedArgv bool `json:",omitempty"`
 
@@ -2965,6 +2966,12 @@ type MixedProviderInput struct {
 	Expand    bool
 	Accessor  string
 	Field     string
+}
+
+// IsMixedValueSource is also true for a fixed ancestor flag explicitly bound
+// to a descendant's mixed tail.
+func (p *FunctionParameter) IsMixedValueSource() bool {
+	return p.MixedFlag || p.MixedInheritedSource
 }
 
 func (p *FunctionParameter) UsesMixedBinding() bool {
