@@ -19,24 +19,27 @@ var _ Cmd = (*Generate)(nil)
 
 type Generate struct {
 	*RootCmd
-	Flags             *flag.FlagSet
-	dir               string
-	manDir            string
-	parserName        string
-	cliParser         string
-	paths             []string
-	recursive         bool
-	force             bool
-	clean             bool
-	replaceTemplates  []string
-	projectProvenance bool
-	timestamp         bool
-	emitGoGenerate    bool
-	provVersion       string
-	provCommit        string
-	provDate          string
-	SubCommands       map[string]func() Cmd
-	CommandAction     func(c *Generate) error
+	Flags               *flag.FlagSet
+	dir                 string
+	manDir              string
+	parserName          string
+	cliParser           string
+	paths               []string
+	recursive           bool
+	force               bool
+	clean               bool
+	replaceTemplates    []string
+	projectProvenance   bool
+	timestamp           bool
+	emitGoGenerate      bool
+	regenerationCommand string
+	provVersion         string
+	provCommit          string
+	provDate            string
+	configPath          string
+	explicit            map[string]bool
+	SubCommands         map[string]func() Cmd
+	CommandAction       func(c *Generate) error
 }
 
 type UsageDataGenerate struct {
@@ -45,21 +48,28 @@ type UsageDataGenerate struct {
 }
 
 func (c *Generate) Usage() {
-	err := executeUsage(os.Stderr, "generate_usage.txt", UsageDataGenerate{c, false})
+	err := executeUsage(c.outputStderr(), "generate_usage.txt", UsageDataGenerate{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
+func (c *Generate) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Generate) commandPath() string { return "gosubc generate" }
+
 func (c *Generate) UsageRecursive() {
-	err := executeUsage(os.Stderr, "generate_usage.txt", UsageDataGenerate{c, true})
+	err := executeUsage(c.outputStderr(), "generate_usage.txt", UsageDataGenerate{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
 func (c *Generate) Execute(args []string) (err error) {
 	var remainingArgs []string
+	seenFlags := make(map[string]bool)
 	dashDashSeen := false
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -87,65 +97,71 @@ func (c *Generate) Execute(args []string) (err error) {
 			switch name {
 
 			case "dir":
+				seenFlags["dir"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.dir = value
 
 			case "manDir", "man-dir":
+				seenFlags["manDir"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.manDir = value
 
 			case "parserName", "parser-name":
+				seenFlags["parserName"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.parserName = value
 
 			case "cliParser", "cli-parser":
+				seenFlags["cliParser"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.cliParser = value
 
 			case "paths", "path":
+				seenFlags["paths"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.paths = append(c.paths, value)
 
 			case "recursive":
+				seenFlags["recursive"] = true
 				if hasValue {
 					b, err := strconv.ParseBool(value)
 					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
 					}
 					c.recursive = b
 				} else {
@@ -153,10 +169,11 @@ func (c *Generate) Execute(args []string) (err error) {
 				}
 
 			case "force":
+				seenFlags["force"] = true
 				if hasValue {
 					b, err := strconv.ParseBool(value)
 					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
 					}
 					c.force = b
 				} else {
@@ -164,10 +181,11 @@ func (c *Generate) Execute(args []string) (err error) {
 				}
 
 			case "clean":
+				seenFlags["clean"] = true
 				if hasValue {
 					b, err := strconv.ParseBool(value)
 					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
 					}
 					c.clean = b
 				} else {
@@ -175,21 +193,23 @@ func (c *Generate) Execute(args []string) (err error) {
 				}
 
 			case "replaceTemplates", "replace-template":
+				seenFlags["replaceTemplates"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.replaceTemplates = append(c.replaceTemplates, value)
 
 			case "projectProvenance", "project-provenance", "project":
+				seenFlags["projectProvenance"] = true
 				if hasValue {
 					b, err := strconv.ParseBool(value)
 					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
 					}
 					c.projectProvenance = b
 				} else {
@@ -197,10 +217,11 @@ func (c *Generate) Execute(args []string) (err error) {
 				}
 
 			case "timestamp":
+				seenFlags["timestamp"] = true
 				if hasValue {
 					b, err := strconv.ParseBool(value)
 					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
 					}
 					c.timestamp = b
 				} else {
@@ -208,50 +229,78 @@ func (c *Generate) Execute(args []string) (err error) {
 				}
 
 			case "emitGoGenerate", "emit-go-generate":
+				seenFlags["emitGoGenerate"] = true
 				if hasValue {
 					b, err := strconv.ParseBool(value)
 					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
 					}
 					c.emitGoGenerate = b
 				} else {
 					c.emitGoGenerate = true
 				}
 
-			case "provVersion", "prov-version":
+			case "regenerationCommand", "regenerate-command":
+				seenFlags["regenerationCommand"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				c.regenerationCommand = value
+
+			case "provVersion", "prov-version":
+				seenFlags["provVersion"] = true
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.provVersion = value
 
 			case "provCommit", "prov-commit":
+				seenFlags["provCommit"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.provCommit = value
 
 			case "provDate", "prov-date":
+				seenFlags["provDate"] = true
 				if !hasValue {
 					if i+1 < len(args) {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				c.provDate = value
+
+			case "configPath", "config":
+				seenFlags["configPath"] = true
+				if !hasValue {
+					if i+1 < len(args) {
+						value = args[i+1]
+						i++
+					} else {
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+					}
+				}
+				c.configPath = value
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -265,12 +314,25 @@ func (c *Generate) Execute(args []string) (err error) {
 				found := false
 
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {
 			remainingArgs = append(remainingArgs, args[i:]...)
 			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
 		}
 	}
 
@@ -280,6 +342,12 @@ func (c *Generate) Execute(args []string) (err error) {
 		}
 	}
 
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+
+	c.explicit = seenFlags
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
 			return err
@@ -298,6 +366,7 @@ func (c *RootCmd) NewGenerate() *Generate {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 
 	set.StringVar(&v.dir, "dir", ".", "Project root directory containing go.mod")
 
@@ -324,28 +393,35 @@ func (c *RootCmd) NewGenerate() *Generate {
 
 	set.BoolVar(&v.emitGoGenerate, "emit-go-generate", true, "Emit nested //go:generate directive in generated main.go")
 
+	set.StringVar(&v.regenerationCommand, "regenerate-command", "", "Project pinned regeneration command for generated AGENTS.md")
+
 	set.StringVar(&v.provVersion, "prov-version", "", "Overwrite provenance version")
 
 	set.StringVar(&v.provCommit, "prov-commit", "", "Overwrite provenance commit")
 
 	set.StringVar(&v.provDate, "prov-date", "", "Overwrite provenance date")
+
+	set.StringVar(&v.configPath, "config", "", "Optional generation configuration file.")
 	set.Usage = v.Usage
 
 	v.CommandAction = func(c *Generate) error {
 
-		err := go_subcommand.GenerateCLICommand(c.dir, c.manDir, c.parserName, c.cliParser, c.paths, c.recursive, c.force, c.clean, c.replaceTemplates, c.projectProvenance, c.timestamp, c.emitGoGenerate, c.provVersion, c.provCommit, c.provDate)
+		err := go_subcommand.GenerateCLIConfiguredAction(c.dir, c.manDir, c.parserName, c.cliParser, c.paths, c.recursive, c.force, c.clean, c.replaceTemplates, c.projectProvenance, c.timestamp, c.emitGoGenerate, c.regenerationCommand, c.provVersion, c.provCommit, c.provDate, c.configPath, c.explicit)
 		if err != nil {
+			var exitCode *cmd.ErrExitCode
+			if errors.As(err, &exitCode) {
+				return err
+			}
 			if errors.Is(err, cmd.ErrPrintHelp) {
 				c.Usage()
 				return nil
 			}
 			if errors.Is(err, cmd.ErrHelp) {
-				fmt.Fprintf(os.Stderr, "Use '%s help' for more information.\n", os.Args[0])
+				fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
 				return nil
 			}
-			var exitCode *cmd.ErrExitCode
-			if errors.As(err, &exitCode) {
-				return exitCode
+			if errors.Is(err, cmd.ErrUsage) {
+				return err
 			}
 			return fmt.Errorf("generate failed: %w", err)
 		}

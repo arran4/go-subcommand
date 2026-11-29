@@ -4,21 +4,28 @@
 
 
 	c.FlagSet = flag.NewFlagSet(c.FlagSet.Name(), flag.ContinueOnError)
+	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 
 
 	{{- $hasTrackedFlags := false }}
+	{{- $hasFlagPresence := false }}
 	{{- range .Parameters }}
-		{{- if and (not .Inherited) (not .HasConstructor) (or .Required (and (not .IsPositional) (not .HasGenerator) (or .IsWriter .IsReader) .HasDefaultValue)) }}
+		{{- if .IsFlagPresence }}{{ $hasFlagPresence = true }}{{ $hasTrackedFlags = true }}{{ end }}
+		{{- if and (not .Inherited) (not .HasConstructor) (not .IsPositional) (or .Required (and (not .HasGenerator) (or .IsWriter .IsReader) .HasDefaultValue)) }}
 			{{- $hasTrackedFlags = true }}
 		{{- end }}
 	{{- end }}
 	{{- if $hasTrackedFlags }}
 	seenFlags := make(map[string]bool)
+	{{- if .HasPlusMinusInHierarchy }}
+	c.seenFlags = seenFlags
+	{{- end }}
 	{{- end }}
 
 	// Create a local flagset so it doesn't ExitOnError or panic
 	fs := flag.NewFlagSet(c.FlagSet.Name(), flag.ContinueOnError)
+	fs.SetOutput(c.outputStderr())
 	fs.Usage = c.Usage
 
 	{{- range .Parameters }}
@@ -35,11 +42,14 @@
 	{{- end }}
 	{{- range $uniqueAliases }}
 	{{- if or $param.IsWriter $param.IsReader }}
-	fs.Var(goFlagCustom(func(s string) error {
-		value := s
-		{{- template "acquire_io" (list $param "value") }}
+	fs.Var(goFlagIO(func(s string) error {
+		val := s
+		stagedIO = append(stagedIO, func() error {
+			{{- template "acquire_io" (list $param "val") }}
+			return nil
+		})
 		return nil
-	}, false), "{{.}}", {{goString $param.Description}})
+	}), "{{.}}", {{goString $param.Description}})
 	{{- else if $param.IsSlice }}
 	{{- $baseName := $param.BaseType | title }}
 	{{- if $param.IsDuration }}{{ $baseName = "Duration" }}{{ end }}
@@ -192,7 +202,7 @@
 	{{- end }}
 	{{- end }}
 
-	err = fs.Parse(args)
+	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath())
 	if err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -203,15 +213,17 @@
 	{{- range .Parameters }}
 	{{- if and (not .IsPositional) (not .HasGenerator) (not .HasConstructor) (not .Inherited) }}
 	{{$param := .}}
-	{{- if or $param.Required (and (or $param.IsWriter $param.IsReader) $param.HasDefaultValue) }}
+	{{- if or $hasFlagPresence $param.Required (and (or $param.IsWriter $param.IsReader) $param.HasDefaultValue) }}
+	{{- if not $hasFlagPresence }}
 	seenFlags["{{$param.Name}}"] = false
+	{{- end }}
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "{{$param.Name}}" {
 			seenFlags["{{$param.Name}}"] = true
 		}
 		{{- range $alias := $param.FlagAliases }}
 		{{- if ne $alias $param.Name }}
-		else if f.Name == "{{$alias}}" {
+		if f.Name == "{{$alias}}" {
 			seenFlags["{{$param.Name}}"] = true
 		}
 		{{- end }}
@@ -220,41 +232,4 @@
 	{{- end }}
 	{{- end }}
 	{{- end }}
-	remainingArgs = fs.Args()
-
-
-
-	// A proper scan handles values attached vs detached and booleans safely to determine exact boundaries
-	parsedArgsCount := len(args) - len(remainingArgs)
-	if parsedArgsCount > 0 && args[parsedArgsCount-1] == "--" {
-		// Verify if it was consumed as a value by the preceding flag
-		wasValue := false
-		if parsedArgsCount >= 2 {
-			prevArg := args[parsedArgsCount-2]
-			if len(prevArg) > 0 && prevArg[0] == '-' {
-				prevName := prevArg[1:]
-				if len(prevName) > 0 && prevName[0] == '-' { prevName = prevName[1:] }
-				eqIdx := -1
-				for i, c := range prevName {
-					if c == '=' {
-						eqIdx = i
-						break
-					}
-				}
-				if eqIdx == -1 {
-					f := fs.Lookup(prevName)
-					if f != nil {
-						if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
-							wasValue = true
-						}
-					}
-				}
-			}
-		}
-		if !wasValue {
-			dashDashSeen = true
-		}
-	} else if parsedArgsCount < len(args) && args[parsedArgsCount] == "--" {
-		// we didn't consume it.
-	}
 {{- end }}

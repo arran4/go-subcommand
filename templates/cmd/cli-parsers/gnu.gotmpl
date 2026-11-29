@@ -1,13 +1,18 @@
 {{- define "cli_parser_gnu" }}
 	var remainingArgs []string
 	{{- $hasTrackedFlags := false }}
+	{{- $hasFlagPresence := false }}
 	{{- range .Parameters }}
-		{{- if and (not .Inherited) (not .HasConstructor) (or .Required (and (not .IsPositional) (not .HasGenerator) (or .IsWriter .IsReader) .HasDefaultValue)) }}
+		{{- if .IsFlagPresence }}{{ $hasFlagPresence = true }}{{ $hasTrackedFlags = true }}{{ end }}
+		{{- if and (not .Inherited) (not .HasConstructor) (not .IsPositional) (or .Required (and (not .HasGenerator) (or .IsWriter .IsReader) .HasDefaultValue)) }}
 			{{- $hasTrackedFlags = true }}
 		{{- end }}
 	{{- end }}
 	{{- if $hasTrackedFlags }}
 	seenFlags := make(map[string]bool)
+	{{- if .HasPlusMinusInHierarchy }}
+	c.seenFlags = seenFlags
+	{{- end }}
 	{{- end }}
 	dashDashSeen := false
 	for i := 0; i < len(args); i++ {
@@ -48,14 +53,91 @@
 			{{- end }}
 			{{- if gt (len $uniqueLongs) 0 }}
 			case {{ range $i, $n := $uniqueLongs }}{{if $i}}, {{end}}"{{$n}}"{{ end }}:
-				{{- if and (not $param.HasConstructor) (or $param.Required (and (not $param.IsPositional) (not $param.HasGenerator) (or $param.IsWriter $param.IsReader) $param.HasDefaultValue)) }}
+				{{- if or $hasFlagPresence $param.Required (and (not $param.IsPositional) (not $param.HasGenerator) (or $param.IsWriter $param.IsReader) $param.HasDefaultValue) }}
 				seenFlags["{{$param.Name}}"] = true
 				{{- end }}
-				{{- if $param.IsBool }}
+				{{- if $param.OptionalValue }}
+				if !hasValue {
+					{{- if $param.IsSlice }}
+					{{- if $param.HasPointer }}
+					c.{{$param.Name}} = append(c.{{$param.Name}}, nil)
+					{{- else }}
+					var bare {{$param.BaseType}} = {{$param.BareValueCode}}
+					c.{{$param.Name}} = append(c.{{$param.Name}}, bare)
+					{{- end }}
+					{{- else if eq $param.PointerDepth 2 }}
+					var nilVal *{{$param.BaseType}}
+					c.{{$param.Name}} = &nilVal
+					{{- else if $param.HasPointer }}
+					var bare {{$param.BaseType}} = {{$param.BareValueCode}}
+					c.{{$param.Name}} = &bare
+					{{- else }}
+					c.{{$param.Name}} = {{$param.BareValueCode}}
+					{{- end }}
+				} else {
+					{{- if $param.IsBool }}
+					b, err := strconv.ParseBool(value)
+					if err != nil {
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+					}
+					{{- if $param.IsSlice }}
+					{{- if $param.HasPointer }}
+					c.{{$param.Name}} = append(c.{{$param.Name}}, &b)
+					{{- else }}
+					c.{{$param.Name}} = append(c.{{$param.Name}}, b)
+					{{- end }}
+					{{- else if eq $param.PointerDepth 2 }}
+					bPtr := &b
+					c.{{$param.Name}} = &bPtr
+					{{- else if $param.HasPointer }}
+					c.{{$param.Name}} = &b
+					{{- else }}
+					c.{{$param.Name}} = b
+					{{- end }}
+					{{- else if and $param.IsString (not $param.HasCustomParser) }}
+					s := value
+					{{- if $param.IsSlice }}
+					{{- if $param.HasPointer }}
+					c.{{$param.Name}} = append(c.{{$param.Name}}, &s)
+					{{- else }}
+					c.{{$param.Name}} = append(c.{{$param.Name}}, s)
+					{{- end }}
+					{{- else if eq $param.PointerDepth 2 }}
+					sPtr := &s
+					c.{{$param.Name}} = &sPtr
+					{{- else if $param.HasPointer }}
+					c.{{$param.Name}} = &s
+					{{- else }}
+					c.{{$param.Name}} = s
+					{{- end }}
+
+					{{- else }}
+					v, err := {{$param.ParserCall "value"}}
+					if err != nil {
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid {{$param.TypeDescription}} value for flag %s: %s", name, value)
+					}
+					val := {{$param.CastCode "v"}}
+					{{- if $param.IsSlice }}
+					{{- if $param.HasPointer }}
+					c.{{$param.Name}} = append(c.{{$param.Name}}, &val)
+					{{- else }}
+					c.{{$param.Name}} = append(c.{{$param.Name}}, val)
+					{{- end }}
+					{{- else if eq $param.PointerDepth 2 }}
+					valPtr := &val
+					c.{{$param.Name}} = &valPtr
+					{{- else if $param.HasPointer }}
+					c.{{$param.Name}} = &val
+					{{- else }}
+					c.{{$param.Name}} = val
+					{{- end }}
+					{{- end }}
+				}
+				{{- else if $param.IsBool }}
 				if hasValue {
 					b, err := strconv.ParseBool(value)
 					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
 					}
 					{{- if $param.IsSlice }}
 					{{- if $param.HasPointer }}
@@ -93,7 +175,7 @@
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				{{- if and $param.IsString (not $param.HasCustomParser) }}
@@ -113,11 +195,16 @@
 				{{- end }}
 				{{- end }}
 				{{- else if or $param.IsWriter $param.IsReader }}
-				{{- template "acquire_io" (list $param "value") }}
+				ioVal := value
+				stagedIO = append(stagedIO, func() error {
+					{{- template "acquire_io" (list $param "ioVal") }}
+					return nil
+				})
+
 				{{- else }}
 				v, err := {{$param.ParserCall "value"}}
 				if err != nil {
-					return fmt.Errorf("invalid {{$param.TypeDescription}} value for flag %s: %s", name, value)
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid {{$param.TypeDescription}} value for flag %s: %s", name, value)
 				}
 				{{- if $param.IsSlice }}
 				{{- if $param.HasPointer }}
@@ -140,7 +227,7 @@
 			{{- end }}
 			{{- end }}
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -167,10 +254,97 @@
 				{{- if gt (len $uniqueShorts) 0 }}
 				if char == "{{index $uniqueShorts 0}}" {{ range slice $uniqueShorts 1 }}|| char == "{{.}}"{{ end }} {
 					found = true
-					{{- if or $param.Required (and (or $param.IsWriter $param.IsReader) $param.HasDefaultValue) }}
+					{{- if or $hasFlagPresence $param.Required (and (or $param.IsWriter $param.IsReader) $param.HasDefaultValue) }}
 					seenFlags["{{$param.Name}}"] = true
 					{{- end }}
-					{{- if $param.IsBool }}
+					{{- if $param.OptionalValue }}
+					value := ""
+					hasValue := false
+					if j+1 < len(shorts) {
+						value = shorts[j+1:]
+						if strings.HasPrefix(value, "=") {
+							value = value[1:]
+						}
+						hasValue = true
+						j = len(shorts)
+					}
+					if !hasValue {
+						{{- if $param.IsSlice }}
+						{{- if $param.HasPointer }}
+						c.{{$param.Name}} = append(c.{{$param.Name}}, nil)
+						{{- else }}
+						var bare {{$param.BaseType}} = {{$param.BareValueCode}}
+						c.{{$param.Name}} = append(c.{{$param.Name}}, bare)
+						{{- end }}
+						{{- else if eq $param.PointerDepth 2 }}
+						var nilVal *{{$param.BaseType}}
+						c.{{$param.Name}} = &nilVal
+						{{- else if $param.HasPointer }}
+						var bare {{$param.BaseType}} = {{$param.BareValueCode}}
+						c.{{$param.Name}} = &bare
+						{{- else }}
+						c.{{$param.Name}} = {{$param.BareValueCode}}
+						{{- end }}
+					} else {
+						{{- if $param.IsBool }}
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, char, err, "invalid boolean value for flag -%s: %s", char, value)
+						}
+						{{- if $param.IsSlice }}
+						{{- if $param.HasPointer }}
+						c.{{$param.Name}} = append(c.{{$param.Name}}, &b)
+						{{- else }}
+						c.{{$param.Name}} = append(c.{{$param.Name}}, b)
+						{{- end }}
+						{{- else if eq $param.PointerDepth 2 }}
+						bPtr := &b
+						c.{{$param.Name}} = &bPtr
+						{{- else if $param.HasPointer }}
+						c.{{$param.Name}} = &b
+						{{- else }}
+						c.{{$param.Name}} = b
+						{{- end }}
+						{{- else if and $param.IsString (not $param.HasCustomParser) }}
+						s := value
+						{{- if $param.IsSlice }}
+						{{- if $param.HasPointer }}
+						c.{{$param.Name}} = append(c.{{$param.Name}}, &s)
+						{{- else }}
+						c.{{$param.Name}} = append(c.{{$param.Name}}, s)
+						{{- end }}
+						{{- else if eq $param.PointerDepth 2 }}
+						sPtr := &s
+						c.{{$param.Name}} = &sPtr
+						{{- else if $param.HasPointer }}
+						c.{{$param.Name}} = &s
+						{{- else }}
+						c.{{$param.Name}} = s
+						{{- end }}
+
+						{{- else }}
+						v, err := {{$param.ParserCall "value"}}
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, char, err, "invalid {{$param.TypeDescription}} value for flag -%s: %s", char, value)
+						}
+						val := {{$param.CastCode "v"}}
+						{{- if $param.IsSlice }}
+						{{- if $param.HasPointer }}
+						c.{{$param.Name}} = append(c.{{$param.Name}}, &val)
+						{{- else }}
+						c.{{$param.Name}} = append(c.{{$param.Name}}, val)
+						{{- end }}
+						{{- else if eq $param.PointerDepth 2 }}
+						valPtr := &val
+						c.{{$param.Name}} = &valPtr
+						{{- else if $param.HasPointer }}
+						c.{{$param.Name}} = &val
+						{{- else }}
+						c.{{$param.Name}} = val
+						{{- end }}
+						{{- end }}
+					}
+					{{- else if $param.IsBool }}
 					{{- if $param.IsSlice }}
 					{{- if $param.HasPointer }}
 					b := true
@@ -202,7 +376,7 @@
 							value = args[i+1]
 							i++
 						} else {
-							return fmt.Errorf("flag -%s requires a value", char)
+							return c.usageError(cmd.UsageMissingFlagValue, char, nil, "flag -%s requires a value", char)
 						}
 					}
 					{{- if and $param.IsString (not $param.HasCustomParser) }}
@@ -222,11 +396,16 @@
 					{{- end }}
 					{{- end }}
 					{{- else if or $param.IsWriter $param.IsReader }}
-					{{- template "acquire_io" (list $param "value") }}
+					ioVal := value
+					stagedIO = append(stagedIO, func() error {
+						{{- template "acquire_io" (list $param "ioVal") }}
+						return nil
+					})
+
 					{{- else }}
 					v, err := {{$param.ParserCall "value"}}
 					if err != nil {
-						return fmt.Errorf("invalid {{$param.TypeDescription}} value for flag -%s: %s", char, value)
+						return c.usageError(cmd.UsageInvalidValue, char, err, "invalid {{$param.TypeDescription}} value for flag -%s: %s", char, value)
 					}
 					{{- if $param.IsSlice }}
 					{{- if $param.HasPointer }}
@@ -250,7 +429,7 @@
 				{{- end }}
 				{{- end }}
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {

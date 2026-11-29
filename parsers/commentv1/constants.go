@@ -39,6 +39,11 @@ const (
 	//   default: help simple
 	//   default: true
 	DirectiveDefault = "default:"
+
+	// DirectiveRequires declares scoped runtime requirements (error guards or typed providers).
+	// Example:
+	//   Requires: auth.RequireAdmin, session.OpenAdminSession
+	DirectiveRequires = "requires"
 )
 
 // Prefixes used to identify parameter definitions in comments.
@@ -59,10 +64,31 @@ const (
 	// AttributeRequired indicates that the parameter is mandatory.
 	// Usage: (required)
 	AttributeRequired = "required"
+	// AttributeOptional indicates that the parameter is explicitly optional.
+	// Usage: (optional)
+	AttributeOptional = "optional"
+
+	// AttributeOptionalValue marks a flag whose value is optional.
+	// Usage: (optional value)
+	AttributeOptionalValue = "optional value"
 
 	// AttributeGenerator specifies a generator function for the parameter.
 	// Usage: (generator: MyGeneratorFunc)
 	AttributeGenerator = "generator"
+
+	// AttributeProvider is an alias for AttributeGenerator.
+	// Usage: (provider: MyProviderFunc)
+	AttributeProvider = "provider"
+
+	// AttributeInject specifies injection of a shared provider.
+	// Usage: (inject: session)
+	AttributeInject = "inject"
+
+	// AttributeInitializer specifies an initializer guard for a command.
+	AttributeInitializer = "initializer"
+
+	// AttributeInitializers specifies multiple initializer guards.
+	AttributeInitializers = "initializers"
 
 	// AttributeRootContext marks a root parameter as constructor supplied.
 	// Usage: (root context)
@@ -95,4 +121,24 @@ const (
 	// AttributeAka is an alias for AttributeAliases.
 	// Usage: (aka: f)
 	AttributeAka = "aka"
+
+	// AttributeUnmatched marks a parameter to receive otherwise-unrecognized argv tokens.
+	// Usage: (unmatched)
+	AttributeUnmatched = "unmatched"
+
+	// AttributePlus configures bare plus operation for a parameter.
+	// Usage: (plus: reset), (plus: zero), (plus: FuncName)
+	AttributePlus = "plus"
+
+	// AttributePlusBare is an alias for AttributePlus.
+	// Usage: (plus-bare: reset), (plus-bare: FuncName)
+	AttributePlusBare = "plus-bare"
+
+	// AttributePlusValue configures assigned plus operation for a parameter.
+	// Usage: (plus-value: set), (plus-value: FuncName)
+	AttributePlusValue = "plus-value"
+
+	// AttributePlusAssigned is an alias for AttributePlusValue.
+	// Usage: (plus-assigned: set), (plus-assigned: FuncName)
+	AttributePlusAssigned = "plus-assigned"
 )

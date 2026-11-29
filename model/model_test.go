@@ -2,6 +2,7 @@ package model
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -144,6 +145,36 @@ func TestFunctionParameterGenerationHelpers(t *testing.T) {
 	}
 }
 
+func TestGeneratorDependenciesRejectUnknownAndCycles(t *testing.T) {
+	provider := func(name string, inputs ...string) *FunctionParameter {
+		return &FunctionParameter{Name: name, Generator: GeneratorConfig{Type: SourceTypeGenerator, Inputs: inputs}}
+	}
+	if err := validateParameters([]*FunctionParameter{provider("a", "missing")}, "app"); err == nil {
+		t.Fatal("unknown dependency accepted")
+	}
+	if err := validateParameters([]*FunctionParameter{provider("a", "b"), provider("b", "a")}, "app"); err == nil {
+		t.Fatal("cycle accepted")
+	}
+	ordered := OrderedGenerators([]*FunctionParameter{provider("label", "prefix"), provider("prefix")})
+	if len(ordered) != 2 || ordered[0].Name != "prefix" || ordered[1].Name != "label" {
+		t.Fatalf("ordered providers = %#v", ordered)
+	}
+}
+
+func TestOrderedGeneratorsExcludeFlagPresence(t *testing.T) {
+	seen := &FunctionParameter{Name: "seen", Type: "map[string]bool", Generator: GeneratorConfig{Type: SourceTypeFlagPresence}}
+	first := &FunctionParameter{Name: "first", Generator: GeneratorConfig{Type: SourceTypeGenerator, Inputs: []string{"seen"}}}
+	second := &FunctionParameter{Name: "second", Generator: GeneratorConfig{Type: SourceTypeGenerator, Inputs: []string{"first", "seen"}}}
+	parameters := []*FunctionParameter{second, first, seen}
+	if err := validateParameters(parameters, "app"); err != nil {
+		t.Fatal(err)
+	}
+	ordered := OrderedGenerators(parameters)
+	if len(ordered) != 2 || ordered[0] != first || ordered[1] != second {
+		t.Fatalf("providers=%v", ordered)
+	}
+}
+
 func TestFunctionParameterUsageStreamHelp(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -226,11 +257,85 @@ func TestCommandAndSubCommandHelpers(t *testing.T) {
 	if !root.HasRequiredFlags() || parent.HasRequiredFlags() {
 		t.Fatal("required flag detection did not distinguish root and parent flags")
 	}
+	if pathReq := child.PathRequiredFlags(); len(pathReq) != 1 || pathReq[0].Name != "rootDir" {
+		t.Fatalf("child.PathRequiredFlags() = %#v, want [rootDir]", pathReq)
+	}
+	if !child.HasPathRequiredFlags() {
+		t.Fatal("child.HasPathRequiredFlags() = false, want true")
+	}
+	root.ResolvedCLIParser = "plus-minus"
+	if !child.HasPlusMinusInHierarchy() || !root.HasPlusMinusInHierarchy() {
+		t.Fatal("HasPlusMinusInHierarchy() should be true when root is plus-minus")
+	}
 	if got := root.ImportAlias(); got != "command" {
 		t.Errorf("Command.ImportAlias() = %q, want command", got)
 	}
 	if got := child.ImportAlias(); got != "type" {
 		t.Errorf("SubCommand.ImportAlias() = %q, want type", got)
+	}
+
+	// Test scope identity for shadowed vs inherited required flags
+	rootToken := &FunctionParameter{Name: "token", Type: "string", Required: true, DeclaredIn: "app"}
+	rootScopeCmd := &Command{
+		MainCmdName:       "app",
+		ResolvedCLIParser: "plus-minus",
+		Parameters:        []*FunctionParameter{rootToken},
+	}
+	// Case A: child shadows token with independent optional parameter
+	shadowParam := &FunctionParameter{Name: "token", Type: "string", Required: false, DeclaredIn: "shadow"}
+	shadowChild := &SubCommand{
+		Command:              rootScopeCmd,
+		SubCommandName:       "shadow",
+		SubCommandStructName: "ShadowCmd",
+		ResolvedCLIParser:    "plus-minus",
+		Parameters:           []*FunctionParameter{shadowParam},
+	}
+	shadowReqs := shadowChild.PathRequiredFlags()
+	if len(shadowReqs) != 1 || shadowReqs[0].Name != "token" {
+		t.Fatalf("shadowChild.PathRequiredFlags() = %#v, want 1 flag for root token", shadowReqs)
+	}
+	if len(shadowReqs[0].Satisfiers) != 1 || shadowReqs[0].Satisfiers[0].Accessor != "RootCmd" {
+		t.Fatalf("shadowChild Root token satisfiers = %#v, want only RootCmd satisfier", shadowReqs[0].Satisfiers)
+	}
+
+	// Case B: child shadows token with independent REQUIRED parameter
+	bothReqParam := &FunctionParameter{Name: "token", Type: "string", Required: true, DeclaredIn: "bothreq"}
+	bothReqChild := &SubCommand{
+		Command:              rootScopeCmd,
+		SubCommandName:       "bothreq",
+		SubCommandStructName: "BothReqCmd",
+		ResolvedCLIParser:    "plus-minus",
+		Parameters:           []*FunctionParameter{bothReqParam},
+	}
+	bothReqs := bothReqChild.PathRequiredFlags()
+	if len(bothReqs) != 2 {
+		t.Fatalf("bothReqChild.PathRequiredFlags() len = %d, want 2 distinct required flags", len(bothReqs))
+	}
+	if bothReqs[0].DeclaringCommand != "app" || len(bothReqs[0].Satisfiers) != 1 || bothReqs[0].Satisfiers[0].Accessor != "RootCmd" {
+		t.Fatalf("bothReqs[0] = %#v, want app declaration with RootCmd satisfier", bothReqs[0])
+	}
+	if bothReqs[1].DeclaringCommand != "bothreq" || len(bothReqs[1].Satisfiers) != 1 || bothReqs[1].Satisfiers[0].Accessor != "" {
+		t.Fatalf("bothReqs[1] = %#v, want bothreq declaration with self satisfier", bothReqs[1])
+	}
+
+	// Case C: child inherits token from parent
+	inheritedParam := &FunctionParameter{Name: "token", Type: "string", Inherited: true, InheritedFrom: "token", DeclaredIn: "app"}
+	inheritedChild := &SubCommand{
+		Command:              rootScopeCmd,
+		SubCommandName:       "inherited",
+		SubCommandStructName: "InheritedCmd",
+		ResolvedCLIParser:    "plus-minus",
+		Parameters:           []*FunctionParameter{inheritedParam},
+	}
+	inheritedReqs := inheritedChild.PathRequiredFlags()
+	if len(inheritedReqs) != 1 {
+		t.Fatalf("inheritedChild.PathRequiredFlags() len = %d, want 1", len(inheritedReqs))
+	}
+	if len(inheritedReqs[0].Satisfiers) != 2 {
+		t.Fatalf("inheritedChild Root token satisfiers len = %d, want 2 (RootCmd and self)", len(inheritedReqs[0].Satisfiers))
+	}
+	if inheritedReqs[0].Satisfiers[0].Accessor != "RootCmd" || inheritedReqs[0].Satisfiers[1].Accessor != "" {
+		t.Fatalf("inheritedChild satisfiers = %#v, want RootCmd and self", inheritedReqs[0].Satisfiers)
 	}
 	if got := child.SubCommandSequence(); got != "parent child" {
 		t.Errorf("SubCommandSequence() = %q", got)
@@ -336,6 +441,26 @@ func TestEffectiveCLIParser(t *testing.T) {
 	}
 }
 
+func TestCommandValidateNoCommand(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		command Command
+		valid   bool
+	}{
+		{"default", Command{MainCmdName: "app"}, true},
+		{"error", Command{MainCmdName: "app", NoCommand: NoCommandError}, true},
+		{"unknown", Command{MainCmdName: "app", NoCommand: "unknown"}, false},
+		{"action", Command{MainCmdName: "app", NoCommand: NoCommandError, FunctionName: "Run"}, false},
+		{"route", Command{MainCmdName: "app", NoCommand: NoCommandError, DefaultRoute: "help"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.command.Validate(); (err == nil) != tc.valid {
+				t.Fatalf("error=%v valid=%t", err, tc.valid)
+			}
+		})
+	}
+}
+
 func TestCommandValidate_AliasesAndDefaultRoutes(t *testing.T) {
 	t.Run("aliases without action rejected", func(t *testing.T) {
 		cmd := &Command{
@@ -370,4 +495,338 @@ func TestCommandValidate_AliasesAndDefaultRoutes(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+func TestOptionalValueSourceDiagnostics(t *testing.T) {
+	tests := []struct {
+		name  string
+		param FunctionParameter
+		want  []string
+	}{
+		{
+			name:  "positional",
+			param: FunctionParameter{Name: "path", Type: "string", IsPositional: true, PositionalArgIndex: 1, OptionalValue: true},
+			want:  []string{`command "app list"`, `parameter "path"`, "(optional value)", "named flags", "positional @N", "(default:"},
+		},
+		{
+			name:  "variadic positional",
+			param: FunctionParameter{Name: "files", Type: "[]string", IsPositional: true, IsVarArg: true, OptionalValue: true},
+			want:  []string{`command "app list"`, `parameter "files"`, "(optional value)", "variadic positional", "zero-minimum"},
+		},
+		{
+			name: "generator same parameter",
+			param: FunctionParameter{
+				Name: "dest", Type: "string", OptionalValue: true,
+				Generator: GeneratorConfig{Type: SourceTypeGenerator, Func: &FuncRef{FunctionName: "Convert"}, Inputs: []string{"raw"}},
+			},
+			want: []string{`command "app list"`, `parameter "dest"`, "conflicting value sources", "same parameter", "separate parameters", "Convert(raw)"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateParameters([]*FunctionParameter{&tt.param}, "app list")
+			if err == nil {
+				t.Fatal("expected invalid source combination")
+			}
+			for _, part := range tt.want {
+				if !strings.Contains(err.Error(), part) {
+					t.Errorf("diagnostic %q missing %q", err, part)
+				}
+			}
+		})
+	}
+}
+
+func TestOptionalValueValidSeparateSourcesAndOmittablePositionals(t *testing.T) {
+	// A positional default and a zero-minimum variadic tail are omittable,
+	// but neither needs the optional-value flag annotation.
+	params := []*FunctionParameter{
+		{Name: "path", Type: "string", IsPositional: true, PositionalArgIndex: 1, HasDefaultValue: true, Default: "."},
+		{Name: "files", Type: "[]string", IsPositional: true, IsVarArg: true, VarArgMin: 0},
+		{Name: "raw", Type: "[]*string", OptionalValue: true},
+		{Name: "dest", Type: "*Result", Generator: GeneratorConfig{Type: SourceTypeGenerator, Func: &FuncRef{FunctionName: "Convert"}, Inputs: []string{"raw"}}},
+	}
+	if err := validateParameters(params, "app list"); err != nil {
+		t.Fatalf("valid optional positional and generator conversion rejected: %v", err)
+	}
+}
+
+func TestOptionalPositionalValidation(t *testing.T) {
+	t.Run("valid optional positional", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "url", Type: "string", IsPositional: true, PositionalArgIndex: 1, Optional: true},
+		}
+		if err := validateParameters(params, "app"); err != nil {
+			t.Fatalf("expected valid, got: %v", err)
+		}
+	})
+
+	t.Run("cannot be both required and optional", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "url", Type: "string", IsPositional: true, PositionalArgIndex: 1, Required: true, Optional: true},
+		}
+		err := validateParameters(params, "app")
+		if err == nil || !strings.Contains(err.Error(), "cannot be both required and optional") {
+			t.Fatalf("expected both required and optional error, got: %v", err)
+		}
+	})
+
+	t.Run("required after optional is rejected", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "opt", Type: "string", IsPositional: true, PositionalArgIndex: 1, Optional: true},
+			{Name: "req", Type: "string", IsPositional: true, PositionalArgIndex: 2},
+		}
+		err := validateParameters(params, "app")
+		if err == nil || !strings.Contains(err.Error(), "required positional argument req appears after an optional positional argument") {
+			t.Fatalf("expected required after optional error, got: %v", err)
+		}
+	})
+
+	t.Run("optional after required is valid", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "req", Type: "string", IsPositional: true, PositionalArgIndex: 1},
+			{Name: "opt", Type: "string", IsPositional: true, PositionalArgIndex: 2, Optional: true},
+		}
+		if err := validateParameters(params, "app"); err != nil {
+			t.Fatalf("expected valid, got: %v", err)
+		}
+	})
+
+	t.Run("named flag cannot be marked optional", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "flag", Type: "string", Optional: true},
+		}
+		err := validateParameters(params, "app")
+		if err == nil || !strings.Contains(err.Error(), "(optional value)") {
+			t.Fatalf("expected error directing to (optional value), got: %v", err)
+		}
+	})
+
+	t.Run("variadic cannot be marked optional", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "args", Type: "[]string", IsPositional: true, IsVarArg: true, Optional: true},
+		}
+		err := validateParameters(params, "app")
+		if err == nil || !strings.Contains(err.Error(), "cannot be used on a variadic parameter") {
+			t.Fatalf("expected variadic optional error, got: %v", err)
+		}
+	})
+
+	t.Run("inherited parameter cannot be marked optional", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "parent", Type: "string", Inherited: true, Optional: true},
+		}
+		err := validateParameters(params, "app")
+		if err == nil || !strings.Contains(err.Error(), "cannot be used on an inherited parameter") {
+			t.Fatalf("expected inherited optional error, got: %v", err)
+		}
+	})
+
+	t.Run("constructor parameter cannot be marked optional", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "state", Type: "string", Generator: GeneratorConfig{Type: SourceTypeConstructor}, Optional: true},
+		}
+		err := validateParameters(params, "app")
+		if err == nil || !strings.Contains(err.Error(), "cannot be used on a constructor parameter") {
+			t.Fatalf("expected constructor optional error, got: %v", err)
+		}
+	})
+
+	t.Run("generator parameter cannot be marked optional", func(t *testing.T) {
+		params := []*FunctionParameter{
+			{Name: "dep", Type: "string", Generator: GeneratorConfig{Type: SourceTypeGenerator}, Optional: true},
+		}
+		err := validateParameters(params, "app")
+		if err == nil || !strings.Contains(err.Error(), "cannot be used on a generator/provider parameter") {
+			t.Fatalf("expected generator optional error, got: %v", err)
+		}
+	})
+}
+
+func TestPositionalString(t *testing.T) {
+	req := &FunctionParameter{Name: "target", IsPositional: true}
+	if got := req.PositionalString(); got != "<target>" {
+		t.Errorf("PositionalString() = %q, want %q", got, "<target>")
+	}
+
+	opt := &FunctionParameter{Name: "url", IsPositional: true, Optional: true}
+	if got := opt.PositionalString(); got != "[url]" {
+		t.Errorf("PositionalString() = %q, want %q", got, "[url]")
+	}
+
+	def := &FunctionParameter{Name: "out", IsPositional: true, HasDefaultValue: true, Default: "a.txt"}
+	if got := def.PositionalString(); got != "[out]" {
+		t.Errorf("PositionalString() = %q, want %q", got, "[out]")
+	}
+
+	va := &FunctionParameter{Name: "files", IsPositional: true, IsVarArg: true}
+	if got := va.PositionalString(); got != "[files...]" {
+		t.Errorf("PositionalString() = %q, want %q", got, "[files...]")
+	}
+}
+
+func TestValidateParametersUnmatchedArgv(t *testing.T) {
+	valid := []*FunctionParameter{
+		{Name: "flag", Type: "string"},
+		{Name: "unmatched", Type: "[]string", IsUnmatchedArgv: true},
+	}
+	if err := validateParameters(valid, "app"); err != nil {
+		t.Fatalf("unexpected error for valid unmatched param: %v", err)
+	}
+
+	invalidCases := []struct {
+		name   string
+		params []*FunctionParameter
+		want   string
+	}{
+		{
+			name: "non-[]string type",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "string", IsUnmatchedArgv: true},
+			},
+			want: "must have type []string",
+		},
+		{
+			name: "positional",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, IsPositional: true, PositionalArgIndex: 1},
+			},
+			want: "cannot combine (unmatched) with positional metadata",
+		},
+		{
+			name: "vararg",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, IsVarArg: true},
+			},
+			want: "cannot combine (unmatched) with positional metadata",
+		},
+		{
+			name: "required",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, Required: true},
+			},
+			want: "cannot combine (unmatched) with required metadata",
+		},
+		{
+			name: "inherited",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, Inherited: true},
+			},
+			want: "cannot be inherited",
+		},
+		{
+			name: "generator",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, Generator: GeneratorConfig{Type: SourceTypeGenerator, Func: &FuncRef{FunctionName: "Gen"}}},
+			},
+			want: "cannot combine (unmatched) with provider or constructor",
+		},
+		{
+			name: "optional value",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, OptionalValue: true},
+			},
+			want: "cannot combine (unmatched) with (optional value)",
+		},
+		{
+			name: "default value",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, HasDefaultValue: true, Default: "foo"},
+			},
+			want: "cannot combine (unmatched) with default value",
+		},
+		{
+			name: "flag aliases",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, FlagAliases: []string{"-a"}},
+			},
+			want: "cannot combine (unmatched) with flag aliases or flags",
+		},
+		{
+			name: "plus-minus modifier",
+			params: []*FunctionParameter{
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true, PlusBare: PlusOperationConfig{Mode: "reset"}},
+			},
+			want: "cannot combine (unmatched) with plus-minus modifiers",
+		},
+		{
+			name: "multiple unmatched",
+			params: []*FunctionParameter{
+				{Name: "args1", Type: "[]string", IsUnmatchedArgv: true},
+				{Name: "args2", Type: "[]string", IsUnmatchedArgv: true},
+			},
+			want: "multiple parameters marked with (unmatched)",
+		},
+		{
+			name: "unmatched with positional on same command",
+			params: []*FunctionParameter{
+				{Name: "pos", Type: "string", IsPositional: true, PositionalArgIndex: 1},
+				{Name: "args", Type: "[]string", IsUnmatchedArgv: true},
+			},
+			want: "cannot combine (unmatched) argv filter with positional arguments",
+		},
+	}
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validateParameters(tc.params, "app")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected error containing %q, got: %v", tc.want, err)
+			}
+		})
+	}
+}
+
+func TestIssue549GeneratedIdentifierDisambiguation(t *testing.T) {
+	ioParam := &FunctionParameter{Name: "IO", Type: "string", Generator: GeneratorConfig{Type: SourceTypeConstructor}}
+	nameParam := &FunctionParameter{Name: "name", Type: "string", Generator: GeneratorConfig{Type: SourceTypeConstructor}}
+	cmd := &Command{
+		MainCmdName: "app",
+		Parameters: []*FunctionParameter{
+			{Name: "Stdin", Type: "string"},
+			{Name: "Stdout", Type: "string"},
+			{Name: "Stderr", Type: "string"},
+			{Name: "stdout", Type: "string"},
+			ioParam,
+			nameParam,
+		},
+		SharedProviders: []*SharedProviderConfig{
+			{
+				Name: "stdout",
+				Type: "string",
+				Func: &FuncRef{FunctionName: "ProvideStdout"},
+			},
+		},
+	}
+
+	if err := cmd.ResolveSharedProviders(); err != nil {
+		t.Fatalf("ResolveSharedProviders: %v", err)
+	}
+
+	if got := cmd.StdinFieldName(); got != "stdinStream" {
+		t.Errorf("StdinFieldName() = %q, want stdinStream", got)
+	}
+	if got := cmd.StdoutFieldName(); got != "stdoutStream" {
+		t.Errorf("StdoutFieldName() = %q, want stdoutStream", got)
+	}
+	if got := cmd.StderrFieldName(); got != "stderrStream" {
+		t.Errorf("StderrFieldName() = %q, want stderrStream", got)
+	}
+	if got := cmd.RootOptionsIOFieldName(); got != "Streams" {
+		t.Errorf("RootOptionsIOFieldName() = %q, want Streams", got)
+	}
+	if got := cmd.ConstructorArgName(ioParam); got != "IO" {
+		t.Errorf("ConstructorArgName(ioParam) = %q, want IO", got)
+	}
+	if got := cmd.ConstructorArgName(nameParam); got != "nameArg" {
+		t.Errorf("ConstructorArgName(nameParam) = %q, want nameArg", got)
+	}
+
+	sp := cmd.SharedProviders[0]
+	if got := sp.MethodName(); got != "ProvideStdout" {
+		t.Errorf("sp.MethodName() = %q, want ProvideStdout", got)
+	}
+	if got := sp.ValueFieldName(); got != "stdoutValue" {
+		t.Errorf("sp.ValueFieldName() = %q, want stdoutValue", got)
+	}
 }

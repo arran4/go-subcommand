@@ -5,6 +5,14 @@ weight: 5
 
 # Advanced Topics
 
+See [How generation works](generator-design-principles/) for the relationship between application functions, generated parsing, dispatch and the process entry point.
+
+See [Project generation configuration](project-configuration/) for optional versioned generator settings and explicit CLI override precedence.
+
+See [Functionless command metadata](command-metadata/) for explicit root identity and help without an action, Go/config declarations, documentation and man appendices.
+
+See [Scoped providers and command initializers](scoped-lifecycle/) for the merged lifecycle syntax, demand-only typed dependencies and selected-path guards. Use `Requires:` (since version: v0.0.34) for new declarations; the older declarations remain supported.
+
 ## Man Page Generation
 
 `go-subcommand` can generate standard Unix man pages.
@@ -13,12 +21,18 @@ weight: 5
 gosubc generate --man-dir ./man
 ```
 
-This creates a `man1` directory inside `./man` containing gzipped man pages (e.g., `my-app.1.gz`, `my-app-subcmd.1.gz`).
+This writes root and child roff pages directly under `./man`, for example
+`my-app.1` and `my-app-subcmd.1`. Native config man appendices are included in the
+selected command's page.
 
 The content is derived from:
 *   The command description.
 *   The extended help text in comments.
 *   Flag descriptions and defaults.
+
+See [Generated errors and process boundary](generated-errors/) for typed usage failures, wrapped explicit exit statuses, and the generated runner.
+
+See [No-command policy](no-command-policy/) to require a selected command using functionless root metadata or native configuration.
 
 ## Architecture
 
@@ -27,11 +41,14 @@ The generator works by:
 2.  **Modeling**: It builds a tree of commands, handling implicit parent commands and resolving parameter details.
 3.  **Generating**: It uses Go templates (embedded in the tool) to generate:
     *   `root.go`: The entry point and root command logic.
+    *   `process.go`: Testable error rendering, exit selection, and process runner.
     *   `cmd.go`: Helper interfaces and shared logic.
     *   Subcommand files: `subcommand_xyz.go` for each command node.
     *   Usage templates: Text files for usage output.
 
 ## Runtime Logic
+
+See [Plus/minus parser](plus-minus-parser/) for supported option syntax and parser selection.
 
 The generated code uses a lightweight `Command` interface.
 *   **Flags**: It uses the standard `flag` package.

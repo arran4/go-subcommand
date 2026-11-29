@@ -30,7 +30,93 @@ type {{.SubCommandStructName}} struct {
 	{{- end}}
 	SubCommands map[string]func() Cmd
 	CommandAction func(c *{{.SubCommandStructName}}) error
+	{{- if eq .ResolvedCLIParser "plus-minus" }}
+	plusMinusCommit func() error
+	{{- end }}
+	{{- if .HasPlusMinusInHierarchy }}
+	seenFlags map[string]bool
+	{{- end }}
+	{{- range .SharedProviders }}
+	{{.OnceFieldName}} sync.Once
+	{{.ValueFieldName}} {{.QualifiedType}}
+	{{.ErrorFieldName}} error
+	{{- end }}
 }
+{{- range $sp := .SharedProviders }}
+
+func (c *{{$.SubCommandStructName}}) {{$sp.MethodName}}() ({{$sp.QualifiedType}}, error) {
+	c.{{$sp.OnceFieldName}}.Do(func() {
+		c.registerReset(func() {
+			c.{{$sp.OnceFieldName}} = sync.Once{}
+			var zero {{$sp.QualifiedType}}
+			c.{{$sp.ValueFieldName}} = zero
+			c.{{$sp.ErrorFieldName}} = nil
+		})
+		{{- range $i, $in := $sp.ResolvedInputs }}
+		{{- if eq $in.Kind "provider" }}
+		{{- if $in.LazyCallable }}
+		{{- if $in.LazyReturnsErr }}
+		dep{{$i}} := c.{{$in.Provider.MethodName}}
+		{{- else }}
+		dep{{$i}} := func() {{$in.Provider.QualifiedType}} {
+			v, _ := c.{{$in.Provider.MethodName}}()
+			return v
+		}
+		{{- end }}
+		{{- else }}
+		dep{{$i}}, depErr{{$i}} := c.{{$in.Provider.MethodName}}()
+		if depErr{{$i}} != nil {
+			c.{{$sp.ErrorFieldName}} = depErr{{$i}}
+			return
+		}
+		{{- end }}
+		{{- end }}
+		{{- end }}
+		{{- if $sp.ReturnsError }}
+		c.{{$sp.ValueFieldName}}, c.{{$sp.ErrorFieldName}} = {{$sp.ResolvedCallFor "c"}}
+		if c.{{$sp.ErrorFieldName}} == nil {
+			if closer, ok := interface{}(c.{{$sp.ValueFieldName}}).(io.Closer); ok {
+				c.registerCleanup(closer.Close)
+			}
+		}
+		{{- else }}
+		c.{{$sp.ValueFieldName}} = {{$sp.ResolvedCallFor "c"}}
+		if closer, ok := interface{}(c.{{$sp.ValueFieldName}}).(io.Closer); ok {
+			c.registerCleanup(closer.Close)
+		}
+		{{- end }}
+	})
+	return c.{{$sp.ValueFieldName}}, c.{{$sp.ErrorFieldName}}
+}
+{{- end }}
+
+{{- if .HasPlusMinusInHierarchy }}
+func (c *{{.SubCommandStructName}}) commitAll() error {
+	{{- if .Parent }}
+	{{- if .Parent.HasPlusMinusInHierarchy }}
+	if err := c.{{.Parent.SubCommandStructName}}.commitAll(); err != nil {
+		return err
+	}
+	{{- end }}
+	{{- else if eq .Command.ResolvedCLIParser "plus-minus" }}
+	if err := c.RootCmd.commitAll(); err != nil {
+		return err
+	}
+	{{- end }}
+	{{- if eq .ResolvedCLIParser "plus-minus" }}
+	if c.plusMinusCommit != nil {
+		fn := c.plusMinusCommit
+		c.plusMinusCommit = nil
+		return fn()
+	}
+	{{- end }}
+	return nil
+}
+
+func (c *{{.SubCommandStructName}}) hasSeenFlag(name string) bool {
+	return c.seenFlags != nil && c.seenFlags[name]
+}
+{{- end }}
 
 type UsageData{{.SubCommandStructName}} struct {
 	*{{.SubCommandStructName}}
@@ -38,24 +124,37 @@ type UsageData{{.SubCommandStructName}} struct {
 }
 
 func (c *{{.SubCommandStructName}}) Usage() {
-	err := executeUsage(os.Stderr, "{{.UsageFileName}}", UsageData{{.SubCommandStructName}}{c, false})
+	err := executeUsage(c.outputStderr(), "{{.UsageFileName}}", UsageData{{.SubCommandStructName}}{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
+func (c *{{.SubCommandStructName}}) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...{{if minGoVersion "1.18" .GoVersion}}any{{else}}interface{}{{end}}) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *{{.SubCommandStructName}}) commandPath() string { return "{{.ProgName}}" }
+
 func (c *{{.SubCommandStructName}}) UsageRecursive() {
-	err := executeUsage(os.Stderr, "{{.UsageFileName}}", UsageData{{.SubCommandStructName}}{c, true})
+	err := executeUsage(c.outputStderr(), "{{.UsageFileName}}", UsageData{{.SubCommandStructName}}{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
 func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 	{{- $hasFileExec := false }}
 	{{- range .Parameters }}
+	{{- if or .IsWriter .IsReader (and .HasGenerator (not .IsFlagPresence)) }}
+	{{- $hasFileExec = true }}
+	{{- end }}
+	{{- end }}
+	{{- if eq .ResolvedCLIParser "plus-minus" }}
+	{{- range plusMinusAllOptions . }}
 	{{- if or .IsWriter .IsReader }}
 	{{- $hasFileExec = true }}
+	{{- end }}
 	{{- end }}
 	{{- end }}
 	{{- if $hasFileExec }}
@@ -69,18 +168,26 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 	}()
 	{{- end }}
 	{{- $needsRemainingArgs := false }}
+	{{- $hasStagedFlags := false }}
 	{{- range .Parameters }}
-	{{- if or .IsPositional .IsVarArg }}
+	{{- if or .IsPositional .IsVarArg .IsUnmatchedArgv }}
 	{{- $needsRemainingArgs = true }}
 	{{- end }}
+	{{- if and (not .Inherited) (not .HasConstructor) (not .HasGenerator) (or .IsWriter .IsReader) }}
+	{{- $hasStagedFlags = true }}
+	{{- end }}
+	{{- end }}
+	{{- if $hasStagedFlags }}
+	var stagedIO []func() error
 	{{- end }}
 	{{- if eq .ResolvedCLIParser "gnu" }}
 	{{- template "cli_parser_gnu" . }}
 	{{- else if eq .ResolvedCLIParser "go-flag" }}
 	{{- template "cli_parser_go-flag" . }}
+	{{- else if eq .ResolvedCLIParser "plus-minus" }}
+	{{- template "cli_parser_plus-minus" . }}
 	{{- end }}
 
-	{{- if .HasRequiredFlags }}
 	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
 	if !isHelpRequest && !dashDashSeen {
 		for _, arg := range remainingArgs {
@@ -93,11 +200,39 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 			}
 		}
 	}
+
+	{{- if .HasPlusMinusInHierarchy }}
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
+		}
+		{{- if and .SubCommandFunctionName .SubCommands (not $needsRemainingArgs) (ne .ResolvedCLIParser "go-flag") }}
+		c.Usage()
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
+		{{- end }}
+	}
+
+	{{- if or .HasRequiredFlags (gt (len .PathRequiredFlags) 0) }}
+	if !isHelpRequest {
+		{{- range .PathRequiredFlags }}
+		if !(
+			{{- range $i, $s := .Satisfiers -}}
+			{{- if gt $i 0 }} || {{ end -}}
+			{{- if $s.Accessor }}c.{{$s.Accessor}}.{{else}}c.{{end}}hasSeenFlag("{{$s.FlagKey}}")
+			{{- end -}}
+		) {
+			return c.usageError(cmd.UsageMissingRequiredFlag, "{{.Name}}", nil, "required flag {{.PrimaryFlagName}} not provided")
+		}
+		{{- end }}
+	}
+	{{- end }}
+	{{- else }}
+	{{- if .HasRequiredFlags }}
 	if !isHelpRequest {
 		{{- range .Parameters }}
 		{{- if and .Required (not .IsPositional) (not .HasGenerator) (not .HasConstructor) (not .Inherited) }}
 		if !seenFlags["{{.Name}}"] {
-			return fmt.Errorf("required flag {{.PrimaryFlagName}} not provided")
+			return c.usageError(cmd.UsageMissingRequiredFlag, "{{.Name}}", nil, "required flag {{.PrimaryFlagName}} not provided")
 		}
 		{{- end }}
 		{{- end }}
@@ -110,11 +245,30 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 		}
 		{{- if and .SubCommandFunctionName .SubCommands (not $needsRemainingArgs) (ne .ResolvedCLIParser "go-flag") }}
 		c.Usage()
-		return fmt.Errorf("unknown command: %s", remainingArgs[0])
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
 		{{- end }}
+	}
+	{{- end }}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
 	}
 
 {{- template "positional_args_parsing" .Parameters }}
+
+	{{- if .HasPlusMinusInHierarchy }}
+	if err := c.commitAll(); err != nil {
+		return err
+	}
+	{{- end }}
+	{{- if $hasStagedFlags }}
+	for _, fn := range stagedIO {
+		if err := fn(); err != nil {
+			return err
+		}
+	}
+	{{- end }}
 
 	{{if .SubCommandFunctionName}}
 	{{- range $param := .Parameters }}
@@ -126,13 +280,83 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 	{{- end }}
 	{{- end }}
 	{{- range .Parameters }}
-	{{- if .HasGenerator }}
+	{{- if .IsFlagPresence }}
+	c.{{.ValueFieldName}} = seenFlags
+	{{- end }}
+	{{- end }}
+	{{- range $step := .EffectiveExecutionSteps }}
+	{{- if eq $step.Kind "provider" }}
+	if _, err := c.{{$step.Provider.MethodName}}(); err != nil {
+		return err
+	}
+	{{- else if $step.HasProviderInputs }}
 	{
-		v, err := {{.GeneratorCall}}
+		{{- range $i, $in := $step.Inputs }}
+		{{- if eq $in.Kind "provider" }}
+		{{- if $in.LazyCallable }}
+		{{- if $in.LazyReturnsErr }}
+		dep{{$i}} := c.{{$in.Provider.MethodName}}
+		{{- else }}
+		dep{{$i}} := func() {{$in.Provider.QualifiedType}} {
+			v, _ := c.{{$in.Provider.MethodName}}()
+			return v
+		}
+		{{- end }}
+		{{- else }}
+		dep{{$i}}, depErr{{$i}} := c.{{$in.Provider.MethodName}}()
+		if depErr{{$i}} != nil {
+			return depErr{{$i}}
+		}
+		{{- end }}
+		{{- end }}
+		{{- end }}
+		if err := {{$step.CallFor "c"}}; err != nil {
+			return err
+		}
+	}
+	{{- else }}
+	if err := {{$step.CallFor "c"}}; err != nil {
+		return err
+	}
+	{{- end }}
+	{{- end }}
+	{{- range .Parameters }}
+	{{- if .SharedProvider }}
+	{{- if .IsLazyCallable }}
+	{{- if .IsCallableInfallible }}
+	c.{{.ValueFieldName}} = func() {{.SharedProvider.QualifiedType}} {
+		v, _ := c.{{.SharedProvider.MethodName}}()
+		return v
+	}
+	{{- else }}
+	c.{{.ValueFieldName}} = c.{{.SharedProvider.MethodName}}
+	{{- end }}
+	{{- else }}
+	{
+		v, err := c.{{.SharedProvider.MethodName}}()
+		if err != nil {
+			return fmt.Errorf("failed to provide {{.Name}}: %w", err)
+		}
+		c.{{.ValueFieldName}} = v
+	}
+	{{- end }}
+	{{- end }}
+	{{- end }}
+	{{- range orderedGenerators .Parameters }}
+	{{- if not .SharedProvider }}
+	{
+		v, err := {{.GeneratorCallFor "c" true}}
 		if err != nil {
 			return fmt.Errorf("failed to generate {{.Name}}: %w", err)
 		}
 		c.{{.ValueFieldName}} = v
+		if closer, ok := interface{}(v).(io.Closer); ok {
+			{{- if $.RootHasLifecycle }}
+			c.registerCleanup(closer.Close)
+			{{- else }}
+			cleanups = append(cleanups, closer.Close)
+			{{- end }}
+		}
 	}
 	{{- end }}
 	{{- end }}
@@ -145,9 +369,9 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 	}
 	{{else}}
 	c.Usage()
-	{{- if .SubCommands }}
+	{{- if or .SubCommands .Metadata }}
 	if len(remainingArgs) > 0 {
-		return fmt.Errorf("unknown command: %s", remainingArgs[0])
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
 	}
 	{{- end }}
 	{{end}}
@@ -161,6 +385,7 @@ func (c *{{if .Parent}}{{.Parent.SubCommandStructName}}{{else}}RootCmd{{end}}) {
 		Flags:   set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 {{- template "flag_definitions" (list "set" "v" .Parameters) }}
 	set.Usage = v.Usage
 	{{if .SubCommandFunctionName}}
@@ -172,18 +397,17 @@ func (c *{{if .Parent}}{{.Parent.SubCommandStructName}}{{else}}RootCmd{{end}}) {
     err := {{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .SubCommandPackageName (ne .SubCommandPackageName "main")}}{{.SubCommandPackageName}}.{{end}}{{.SubCommandFunctionName}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
 		{{- end }}
 		if err != nil {
+			var exitCode *cmd.ErrExitCode
+			if errors.As(err, &exitCode) { return err }
       if errors.Is(err, cmd.ErrPrintHelp) {
         c.Usage()
         return nil
       }
       if errors.Is(err, cmd.ErrHelp) {
-        fmt.Fprintf(os.Stderr, "Use '%s help' for more information.\n", os.Args[0])
+        fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
         return nil
       }
-			var exitCode *cmd.ErrExitCode
-			if errors.As(err, &exitCode) {
-				return exitCode
-      }
+			if errors.Is(err, cmd.ErrUsage) { return err }
       return fmt.Errorf("{{.SubCommandName | lower}} failed: %w", err)
 		}
 		{{else}}
@@ -232,7 +456,7 @@ func (c *{{if .Parent}}{{.Parent.SubCommandStructName}}{{else}}RootCmd{{end}}) {
 						return sub().Execute(nextArgs)
 					}
 					v.Usage()
-					return fmt.Errorf("unknown command: %s", target[0])
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
 				}
 				if deep {
 					v.UsageRecursive()
@@ -288,7 +512,7 @@ func (c *{{if .Parent}}{{.Parent.SubCommandStructName}}{{else}}RootCmd{{end}}) {
 						return sub().Execute(nextArgs)
 					}
 					v.Usage()
-					return fmt.Errorf("unknown command: %s", target[0])
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
 				}
 				if deep {
 					v.UsageRecursive()

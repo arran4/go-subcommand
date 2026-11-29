@@ -48,12 +48,12 @@ package main
 import (
 	"flag"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 	"time"
 
 	"example.com/mypkg"
+	"example.com/mypkg/cmd"
 )
 
 var _ Cmd = (*MySliceCmd)(nil)
@@ -75,25 +75,49 @@ type UsageDataMySliceCmd struct {
 }
 
 func (c *MySliceCmd) Usage() {
-	err := executeUsage(os.Stderr, "myslicecmd_usage.txt", UsageDataMySliceCmd{c, false})
+	err := executeUsage(c.outputStderr(), "myslicecmd_usage.txt", UsageDataMySliceCmd{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
+func (c *MySliceCmd) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...interface{}) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *MySliceCmd) commandPath() string { return "myslicecmd" }
+
 func (c *MySliceCmd) UsageRecursive() {
-	err := executeUsage(os.Stderr, "myslicecmd_usage.txt", UsageDataMySliceCmd{c, true})
+	err := executeUsage(c.outputStderr(), "myslicecmd_usage.txt", UsageDataMySliceCmd{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
 func (c *MySliceCmd) Execute(args []string) (err error) {
 
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
 	if !dashDashSeen && len(remainingArgs) > 0 {
 		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
 			return cmd().Execute(remainingArgs[1:])
 		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
 	}
 
 	if c.CommandAction != nil {
@@ -114,6 +138,7 @@ func (c *RootCmd) NewMySliceCmd() *MySliceCmd {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 
 	set.Var((*StringSlice)(&v.files), "f", "Files list")
 

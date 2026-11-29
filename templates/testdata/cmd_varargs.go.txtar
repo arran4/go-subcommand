@@ -1,5 +1,6 @@
 -- input.json --
 {
+  "PackagePath": "example.com/fixture",
   "PackageName": "main",
   "SubCommandName": "mycmd",
   "SubCommandStructName": "MyCmd",
@@ -35,10 +36,10 @@ package main
 import (
 	"flag"
 	"fmt"
-	"os"
 	"strconv"
 	"strings"
 
+	"example.com/fixture/cmd"
 	"example.com/mypkg"
 )
 
@@ -59,25 +60,49 @@ type UsageDataMyCmd struct {
 }
 
 func (c *MyCmd) Usage() {
-	err := executeUsage(os.Stderr, "mycmd_usage.txt", UsageDataMyCmd{c, false})
+	err := executeUsage(c.outputStderr(), "mycmd_usage.txt", UsageDataMyCmd{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
+func (c *MyCmd) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...interface{}) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *MyCmd) commandPath() string { return "mycmd" }
+
 func (c *MyCmd) UsageRecursive() {
-	err := executeUsage(os.Stderr, "mycmd_usage.txt", UsageDataMyCmd{c, true})
+	err := executeUsage(c.outputStderr(), "mycmd_usage.txt", UsageDataMyCmd{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
 func (c *MyCmd) Execute(args []string) (err error) {
 
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
 	if !dashDashSeen && len(remainingArgs) > 0 {
 		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
 			return cmd().Execute(remainingArgs[1:])
 		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
 	}
 	// Handle vararg files
 	{
@@ -107,6 +132,7 @@ func (c *RootCmd) NewMyCmd() *MyCmd {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 
 	set.BoolVar(&v.verbose, "v", false, "Enable verbose output")
 	set.Usage = v.Usage

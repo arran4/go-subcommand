@@ -54,6 +54,8 @@ func (sct *SubCommandTree) Find(sequence []string) *SubCommandTree {
 }
 
 type CommandTree struct {
+	Metadata    *model.CommandMetadata
+	ManSections []model.ManSection
 	CommandName string
 	*SubCommandTree
 	FunctionName       string
@@ -68,13 +70,21 @@ type CommandTree struct {
 	ExtendedHelp       string
 	Aliases            []string
 	DefaultRoute       string
+	NoCommand          model.NoCommandPolicy
 	CLIParser          string
 	ImportPath         string
+	Initializers       []*model.InitializerConfig
+	SharedProviders    []*model.SharedProviderConfig
+	Requirements       []*model.RequirementConfig
 }
 
 type CommandsTree struct {
-	Commands    map[string]*CommandTree
-	PackagePath string
+	Declarations       []parsers.CommandDeclaration
+	DeclarationImports map[int][]*ast.ImportSpec
+	Commands           map[string]*CommandTree
+	PackagePath        string
+	index              *moduleIndex
+	deferMapValidation bool
 }
 
 func (cst *CommandsTree) Insert(importPath, packageName, cmdName string, subcommandSequence []string, s *model.SubCommand) {
@@ -119,9 +129,14 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 
 	modPath := modfile.ModulePath(goModBytes)
 
+	buildContext := sourceBuildContext(fsys, options)
+
 	rootCommands := &CommandsTree{
-		Commands:    map[string]*CommandTree{},
-		PackagePath: modPath,
+		Commands:           map[string]*CommandTree{},
+		PackagePath:        modPath,
+		DeclarationImports: map[int][]*ast.ImportSpec{},
+		index:              newModuleIndex(fsys, root, modPath, buildContext, fset),
+		deferMapValidation: true,
 	}
 
 	searchPaths := []string{root}
@@ -132,7 +147,6 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 		}
 		recursive = options.Recursive
 	}
-	buildContext := sourceBuildContext(fsys, options)
 
 	for _, startDir := range searchPaths {
 		if startDir == "" {
@@ -205,6 +219,12 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 		FileSet:     fset,
 		PackageName: "main",
 	}
+	if options != nil {
+		rootCommands.Declarations = append(rootCommands.Declarations, options.CommandDeclarations...)
+	}
+	if err := applyDeclarations(rootCommands); err != nil {
+		return nil, err
+	}
 
 	var commands []*model.Command
 	var cmdNames []string
@@ -221,12 +241,20 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 			segments := strings.Fields(alias)
 			if len(segments) > 0 && cmdTree.FunctionName != "" {
 				existingNode := cmdTree.Find(segments)
+				if existingNode != nil && existingNode.SubCommand != nil && existingNode.Metadata != nil {
+					return nil, fmt.Errorf("%s:%d: command metadata %q addresses a root action alias rather than a canonical command", existingNode.Metadata.Filename, existingNode.Metadata.Line, existingNode.Metadata.Path)
+				}
 				if existingNode != nil && existingNode.SubCommand != nil && existingNode.SubCommandFunctionName != "" && existingNode.SubCommandFunctionName != cmdTree.FunctionName {
 					// Conflicting subcommand already exists! Do not overwrite,
 					// allow model.Validate() to report the collision.
 					continue
 				}
 				leafName := segments[len(segments)-1]
+				clonedParams := make([]*model.FunctionParameter, len(cmdTree.Parameters))
+				for i, p := range cmdTree.Parameters {
+					cp := *p
+					clonedParams[i] = &cp
+				}
 				subCmd := &model.SubCommand{
 					SubCommandFunctionName: cmdTree.FunctionName,
 					SubCommandDescription:  cmdTree.Description,
@@ -236,7 +264,7 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 					DefinitionFile:         cmdTree.DefinitionFile,
 					DocStart:               cmdTree.DocStart,
 					DocEnd:                 cmdTree.DocEnd,
-					Parameters:             cmdTree.Parameters,
+					Parameters:             clonedParams,
 					ReturnsError:           cmdTree.ReturnsError,
 					ReturnCount:            cmdTree.ReturnCount,
 				}
@@ -270,6 +298,11 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 		}
 
 		cmd := &model.Command{
+			Metadata:           cmdTree.Metadata,
+			ManSections:        cmdTree.ManSections,
+			Initializers:       cmdTree.Initializers,
+			SharedProviders:    cmdTree.SharedProviders,
+			Requirements:       cmdTree.Requirements,
 			DataModel:          d,
 			MainCmdName:        cmdName,
 			PackagePath:        rootCommands.PackagePath,
@@ -286,15 +319,22 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 			ExtendedHelp:       cmdTree.ExtendedHelp,
 			Aliases:            cmdTree.Aliases,
 			DefaultRoute:       cmdTree.DefaultRoute,
+			NoCommand:          cmdTree.NoCommand,
 			CLIParser:          cmdTree.CLIParser,
 		}
 
 		allocator := parsers.NewNameAllocator()
+		for _, p := range cmd.Parameters {
+			allocator.Reserve(p.Name)
+		}
 		subCommands := collectSubCommands(cmd, "", cmdTree.SubCommandTree, nil, allocator)
 		cmd.SubCommands = subCommands
 		commands = append(commands, cmd)
 
 		cmd.ResolveInheritance()
+		if err := cmd.ResolveSharedProviders(); err != nil {
+			return nil, err
+		}
 	}
 	d.Commands = commands
 	return d, nil
@@ -390,8 +430,16 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 	if err != nil {
 		return err
 	}
+	if err := collectGoMetadata(fset, f, importPath, cmdTree); err != nil {
+		return err
+	}
 
-	// packageName := f.Name.Name
+	pkgFuncs := make(map[string]*ast.FuncDecl)
+	for _, decl := range f.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Recv == nil {
+			pkgFuncs[fn.Name.Name] = fn
+		}
+	}
 	for _, s := range f.Decls {
 		switch s := s.(type) {
 		case *ast.FuncDecl:
@@ -403,6 +451,13 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 			defaultRoute, isDefault := parseDefaultDirective(s.Doc.Text())
 			if !ok {
 				continue
+			}
+			for index, line := range strings.Split(s.Doc.Text(), "\n") {
+				key, _, colon := strings.Cut(line, ":")
+				if colon && strings.EqualFold(strings.TrimSpace(key), "No command") {
+					position := fset.Position(s.Doc.Pos())
+					return fmt.Errorf("%s:%d: No command policy belongs in functionless root metadata and conflicts with an executable action", filename, position.Line+index)
+				}
 			}
 
 			if cmdName == "" && len(subCommandSequence) == 0 {
@@ -421,7 +476,13 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 
 			var params []*model.FunctionParameter
 			usedFlagParams := make(map[string]bool)
+			allFuncParamNames := make(map[string]bool)
 			if s.Type.Params != nil {
+				for _, p := range s.Type.Params.List {
+					for _, name := range p.Names {
+						allFuncParamNames[name.Name] = true
+					}
+				}
 				for _, p := range s.Type.Params.List {
 					for _, name := range p.Names {
 						typeName := ""
@@ -460,6 +521,12 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							if ident, ok := sel.X.(*ast.Ident); ok {
 								typeAlias = ident.Name
 							}
+						} else if ident, ok := extractSelector.(*ast.Ident); ok {
+							typeActualName = ident.Name
+							if !isBuiltinGoType(ident.Name) && importPath != "" && f != nil && f.Name != nil {
+								typeImportPath = importPath
+								typePackageName = f.Name.Name
+							}
 						}
 
 						// Resolve alias against file imports
@@ -479,14 +546,35 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							}
 						}
 
+						idx := cmdTree.index
+						if idx == nil {
+							idx = &moduleIndex{fset: fset}
+						}
+						rt := idx.resolveTypeExprWithOptions(expr, importPath, f.Name.Name, f.Imports, true)
+						if typeImportPath == "" && rt.PrimaryImportPath != "" {
+							typeImportPath = rt.PrimaryImportPath
+							typePackageName = rt.PrimaryPackageName
+							if typeActualName == "" {
+								typeActualName = rt.PrimaryTypeName
+							}
+						}
+						if (rt.IsCallable || strings.Contains(typeName, "map[")) && rt.GeneratedType != "" {
+							typeName = rt.GeneratedType
+						}
+
 						fp := &model.FunctionParameter{
-							Name:            name.Name,
-							Type:            typeName,
-							IsVarArg:        isVarArg,
-							DeclaredIn:      currentCmdName,
-							TypeImportPath:  typeImportPath,
-							TypePackageName: typePackageName,
-							TypeName:        typeActualName,
+							Name:                  name.Name,
+							Type:                  typeName,
+							IsVarArg:              isVarArg,
+							DeclaredIn:            currentCmdName,
+							TypeImportPath:        typeImportPath,
+							TypePackageName:       typePackageName,
+							TypeName:              typeActualName,
+							CanonicalTypeKey:      rt.CanonicalKey,
+							TypeImports:           rt.TypeImports,
+							CallableReturnTypeKey: rt.CallableReturnTypeKey,
+							CallableReturnsError:  rt.CallableReturnsError,
+							IsCallableInfallible:  rt.IsCallable && !rt.CallableReturnsError,
 						}
 						// Extract details from different sources with priority
 						// Priority:
@@ -505,7 +593,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 						if !ok {
 							var names []string
 							for candidateName := range parsedParams {
-								if !usedFlagParams[candidateName] {
+								if !usedFlagParams[candidateName] && !allFuncParamNames[candidateName] {
 									names = append(names, candidateName)
 								}
 							}
@@ -582,6 +670,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 						// Fields are filled from lowest priority up, overwriting if present.
 
 						inherited := false
+						generatorQuoted := false
 
 						// Start with Preceding (3rd)
 						if len(candidates) > 2 {
@@ -611,8 +700,30 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							if c.Required {
 								fp.Required = true
 							}
+							if c.Optional {
+								fp.Optional = true
+							}
+							if len(c.ShortFlags) > 0 {
+								fp.ShortAliases = c.ShortFlags
+							}
+							if len(c.LongFlags) > 0 {
+								fp.LongAliases = c.LongFlags
+							}
+							if c.PlusBare.Mode != "" || c.PlusBare.Func != nil {
+								fp.PlusBare = c.PlusBare
+							}
+							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
+								fp.PlusValue = c.PlusValue
+							}
+							if c.OptionalValue {
+								fp.OptionalValue = true
+							}
+							if c.UnmatchedArgv {
+								fp.IsUnmatchedArgv = true
+							}
 							if c.Generator.Type != "" {
 								fp.Generator = c.Generator
+								generatorQuoted = c.GeneratorQuoted
 							}
 							if c.Parser.Type != "" {
 								fp.Parser = c.Parser
@@ -647,8 +758,30 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							if c.Required {
 								fp.Required = true
 							}
+							if c.Optional {
+								fp.Optional = true
+							}
+							if len(c.ShortFlags) > 0 {
+								fp.ShortAliases = c.ShortFlags
+							}
+							if len(c.LongFlags) > 0 {
+								fp.LongAliases = c.LongFlags
+							}
+							if c.PlusBare.Mode != "" || c.PlusBare.Func != nil {
+								fp.PlusBare = c.PlusBare
+							}
+							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
+								fp.PlusValue = c.PlusValue
+							}
+							if c.OptionalValue {
+								fp.OptionalValue = true
+							}
+							if c.UnmatchedArgv {
+								fp.IsUnmatchedArgv = true
+							}
 							if c.Generator.Type != "" {
 								fp.Generator = c.Generator
+								generatorQuoted = c.GeneratorQuoted
 							}
 							if c.Parser.Type != "" {
 								fp.Parser = c.Parser
@@ -683,8 +816,30 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							if c.Required {
 								fp.Required = true
 							}
+							if c.Optional {
+								fp.Optional = true
+							}
+							if len(c.ShortFlags) > 0 {
+								fp.ShortAliases = c.ShortFlags
+							}
+							if len(c.LongFlags) > 0 {
+								fp.LongAliases = c.LongFlags
+							}
+							if c.PlusBare.Mode != "" || c.PlusBare.Func != nil {
+								fp.PlusBare = c.PlusBare
+							}
+							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
+								fp.PlusValue = c.PlusValue
+							}
+							if c.OptionalValue {
+								fp.OptionalValue = true
+							}
+							if c.UnmatchedArgv {
+								fp.IsUnmatchedArgv = true
+							}
 							if c.Generator.Type != "" {
 								fp.Generator = c.Generator
+								generatorQuoted = c.GeneratorQuoted
 							}
 							if c.Parser.Type != "" {
 								fp.Parser = c.Parser
@@ -716,18 +871,68 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							fp.Parser.Func.PackagePath = importPath
 							fp.Parser.Func.CommandPackageName = f.Name.Name
 						}
-						if fp.Generator.Func != nil && fp.Generator.Func.ImportPath == "" && f.Name.Name != "main" {
-							fp.Generator.Func.ImportPath = importPath
-							fp.Generator.Func.PackagePath = importPath
-							fp.Generator.Func.CommandPackageName = f.Name.Name
+						if fp.Generator.Func != nil && !generatorQuoted {
+							if fp.Generator.Func.ImportPath != "" && fp.Generator.Func.CommandPackageName == fp.Generator.Func.ImportPath && f != nil {
+								if impPath, pkgReal, ok := idx.resolveImportQualifier(fp.Generator.Func.ImportPath, f.Imports); ok {
+									fp.Generator.Func.ImportPath = impPath
+									fp.Generator.Func.PackagePath = impPath
+									fp.Generator.Func.CommandPackageName = pkgReal
+								} else if cmdTree.index != nil {
+									return fmt.Errorf("%s:%d: parameter %s: provider %s.%s references unimported package qualifier %q", filename, fset.Position(p.Pos()).Line, fp.Name, fp.Generator.Func.ImportPath, fp.Generator.Func.FunctionName, fp.Generator.Func.ImportPath)
+								}
+							} else if fp.Generator.Func.ImportPath == "" && f != nil && f.Name != nil && f.Name.Name != "main" {
+								fp.Generator.Func.ImportPath = importPath
+								fp.Generator.Func.PackagePath = importPath
+								fp.Generator.Func.CommandPackageName = f.Name.Name
+							}
+						}
+						if fp.PlusBare.Func != nil && fp.PlusBare.Func.ImportPath == "" && f.Name.Name != "main" {
+							fp.PlusBare.Func.ImportPath = importPath
+							fp.PlusBare.Func.PackagePath = importPath
+							fp.PlusBare.Func.CommandPackageName = f.Name.Name
+						}
+						if fp.PlusValue.Func != nil && fp.PlusValue.Func.ImportPath == "" && f.Name.Name != "main" {
+							fp.PlusValue.Func.ImportPath = importPath
+							fp.PlusValue.Func.PackagePath = importPath
+							fp.PlusValue.Func.CommandPackageName = f.Name.Name
 						}
 						fp.DefaultExpr = resolveDefaultExpressionImport(fp.Default, f.Imports)
 
-						if len(fp.FlagAliases) == 0 {
+						fp.HasExplicitCLISpec = len(fp.FlagAliases) > 0 || len(fp.ShortAliases) > 0 || len(fp.LongAliases) > 0 ||
+							fp.IsPositional || fp.IsVarArg || fp.HasDefaultValue || fp.Required || fp.Optional ||
+							fp.OptionalValue || fp.IsUnmatchedArgv || fp.IsFlagPresence() ||
+							fp.Parser.Type != "" || fp.PlusBare.Mode != "" || fp.PlusBare.Func != nil ||
+							fp.PlusValue.Mode != "" || fp.PlusValue.Func != nil ||
+							fp.Generator.Type == model.SourceTypeConstructor
+
+						if !cmdTree.deferMapValidation && strings.Contains(fp.Type, "map[") && !fp.IsFlagPresence() && !fp.HasGenerator() && !fp.HasConstructor() && !fp.HasCustomParser() {
+							return fmt.Errorf("parameter %s: unsupported type %s without (flag presence)", fp.Name, fp.Type)
+						}
+						for _, candidate := range candidates {
+							if candidate.FlagPresence {
+								if fp.Generator.Type != model.SourceTypeFlagPresence || fp.Generator.Func != nil {
+									return fmt.Errorf("parameter %s: flag presence cannot be combined with a provider", fp.Name)
+								}
+							}
+						}
+						if len(fp.FlagAliases) == 0 && !fp.IsFlagPresence() && !fp.IsUnmatchedArgv {
 							kebab := parsers.ToKebabCase(name.Name)
 							if kebab != name.Name {
 								fp.FlagAliases = []string{kebab}
 							}
+						}
+						if len(fp.ShortAliases) == 0 && len(fp.LongAliases) == 0 && !fp.IsFlagPresence() && !fp.IsUnmatchedArgv {
+							if len(name.Name) == 1 {
+								fp.ShortAliases = []string{name.Name}
+							} else {
+								kebab := parsers.ToKebabCase(name.Name)
+								fp.LongAliases = []string{kebab}
+							}
+						}
+						if fp.IsUnmatchedArgv {
+							fp.FlagAliases = nil
+							fp.ShortAliases = nil
+							fp.LongAliases = nil
 						}
 
 						// If detected as VarArg in signature, force IsPositional to true
@@ -774,6 +979,15 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				}
 			}
 
+			docStartLine := 1
+			if s.Doc != nil && fset != nil {
+				docStartLine = fset.Position(s.Doc.Pos()).Line
+			}
+			inits, shared, reqs, err := parseDirectivesFromDoc(s.Doc.Text(), filename, docStartLine, importPath, f.Name.Name, f.Imports, cmdTree.index, pkgFuncs, f)
+			if err != nil {
+				return err
+			}
+
 			if len(subCommandSequence) == 0 {
 				ct, ok := cmdTree.Commands[cmdName]
 				if !ok {
@@ -795,6 +1009,9 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				ct.Description = description
 				ct.ExtendedHelp = extendedHelp
 				ct.Aliases = aliases
+				ct.Initializers = append(ct.Initializers, inits...)
+				ct.SharedProviders = append(ct.SharedProviders, shared...)
+				ct.Requirements = append(ct.Requirements, reqs...)
 				if defaultRoute != "" {
 					ct.DefaultRoute = defaultRoute
 				}
@@ -813,12 +1030,15 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				DefaultRoute:           defaultRoute,
 				IsDefault:              isDefault,
 				// SubCommandStructName is assigned during collection
-				DefinitionFile: filename,
-				DocStart:       s.Doc.Pos(),
-				DocEnd:         s.Doc.End(),
-				Parameters:     params,
-				ReturnsError:   returnsError,
-				ReturnCount:    returnCount,
+				DefinitionFile:  filename,
+				DocStart:        s.Doc.Pos(),
+				DocEnd:          s.Doc.End(),
+				Parameters:      params,
+				ReturnsError:    returnsError,
+				ReturnCount:     returnCount,
+				Initializers:    inits,
+				SharedProviders: shared,
+				Requirements:    reqs,
 			})
 		}
 	}
@@ -864,15 +1084,15 @@ func resolveDefaultExpressionImport(value string, imports []*ast.ImportSpec) *mo
 }
 
 var (
-	reParamDefinition = regexp.MustCompile(`^([\w]+)(?:[:\s])\s*(.*)$`)
-	reImplicitCheck   = regexp.MustCompile(`@\d+|\.\.\.`)
-	reImplicitFormat  = regexp.MustCompile(`^(\w+):\s+(.*)$`)
-	reAlias           = regexp.MustCompile(`\((?i:aliases|alias|aka):\s*([^)]+)\)`)
-	reDefaultValue    = regexp.MustCompile(`(?:default:\s*)((?:"[^"]*"|[a-zA-Z_][a-zA-Z0-9_.]*(?:\([^)]*\))?|[^),]+))`)
-	rePositionalArg   = regexp.MustCompile(`@(\d+)`)
-	reVarArgRange     = regexp.MustCompile(`(\d+)\.\.\.(\d+)|(\.\.\.)`)
-	reFlag            = regexp.MustCompile(`-[\w-]+`)
-	reCliParser       = regexp.MustCompile(`(?i)^CLI-Parser:\s*([A-Za-z0-9][A-Za-z0-9-]*)\s*$`)
+	reParamDefinition       = regexp.MustCompile(`^([\w]+)(?:[:\s])\s*(.*)$`)
+	reImplicitCheck         = regexp.MustCompile(`@\d+|\.\.\.`)
+	reImplicitFormat        = regexp.MustCompile(`^(\w+):\s+(.*)$`)
+	reAlias                 = regexp.MustCompile(`\((?i:aliases|alias|aka):\s*([^)]+)\)`)
+	reDefaultValue          = regexp.MustCompile(`(?:default:\s*)((?:"[^"]*"|[a-zA-Z_][a-zA-Z0-9_.]*(?:\([^)]*\))?|[^),]+))`)
+	rePositionalArg         = regexp.MustCompile(`@(\d+)`)
+	reVarArgRange           = regexp.MustCompile(`(\d+)\.\.\.(\d+)|(\.\.\.)`)
+	reFlag                  = regexp.MustCompile(`(^|[\s,;:(])(--?[a-zA-Z0-9][\w-]*)`)
+	reCliParser             = regexp.MustCompile(`(?i)^CLI-Parser:\s*([A-Za-z0-9][A-Za-z0-9-]*)\s*$`)
 	reDefaultRouteDirective = regexp.MustCompile(`(?i)^(?:default\s+route|default\s+command):\s*(.+)$`)
 	reDefaultDirective      = regexp.MustCompile(`(?i)^default:\s*(.+)$`)
 	reDefaultRouteInline    = regexp.MustCompile(`\((?i:default\s+route|default\s+command):\s*([^)]+)\)`)
@@ -880,7 +1100,10 @@ var (
 )
 
 type ParsedParam struct {
+	FlagPresence       bool
 	Flags              []string
+	ShortFlags         []string
+	LongFlags          []string
 	Default            string
 	HasDefaultValue    bool
 	Description        string
@@ -891,7 +1114,13 @@ type ParsedParam struct {
 	VarArgMax          int
 	Inherited          bool
 	Required           bool
+	Optional           bool
+	OptionalValue      bool
+	UnmatchedArgv      bool
+	PlusBare           model.PlusOperationConfig
+	PlusValue          model.PlusOperationConfig
 	Generator          model.GeneratorConfig
+	GeneratorQuoted    bool `json:"-"`
 	Parser             model.ParserConfig
 	DefaultExpr        *model.FuncRef
 	Order              int `json:"-"`
@@ -1067,6 +1296,15 @@ func ParseSubCommandComments(text string) (cmdName string, subCommandSequence []
 			continue
 		}
 
+		if !inFlagsBlock {
+			if dirKey, _, hasColon := strings.Cut(trimmedLine, ":"); hasColon {
+				switch strings.ToLower(strings.TrimSpace(dirKey)) {
+				case DirectiveRequires, "initializer", "initializers", "shared provider", "provider":
+					continue
+				}
+			}
+		}
+
 		parsedParam := false
 		var paramLine string
 
@@ -1139,14 +1377,14 @@ func ParseSubCommandComments(text string) (cmdName string, subCommandSequence []
 
 func isLikelyAttribute(attrStr string) bool {
 	lower := strings.ToLower(attrStr)
-	knownKVs := []string{"generator:", "parser:", "default:", "alias:", "aliases:", "aka:"}
+	knownKVs := []string{"generator:", AttributeProvider + ":", AttributeInject + ":", "parser:", "default:", "alias:", "aliases:", "aka:", "plus:", "plus-bare:", "plus-value:", "plus-assigned:"}
 	for _, k := range knownKVs {
 		if strings.Contains(lower, k) {
 			return true
 		}
 	}
 
-	knownSingles := []string{"required", "inherited", "from parent", "root context", "constructor"}
+	knownSingles := []string{"required", AttributeOptional, "inherited", "from parent", "root context", "constructor", "flag presence", AttributeOptionalValue, AttributeUnmatched, "unmatched argv", "unmatched-argv"}
 	parts := splitSafe(lower, ';')
 	useComma := false
 	for _, part := range parts {
@@ -1261,6 +1499,211 @@ func splitSafe(s string, sep rune) []string {
 	return parts
 }
 
+func parseFuncRef(val string) *model.FuncRef {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return nil
+	}
+	if strings.Contains(val, "\"") {
+		lastDot := strings.LastIndex(val, ".")
+		if lastDot != -1 {
+			importPath := strings.Trim(val[:lastDot], "\"")
+			return &model.FuncRef{
+				ImportPath:         importPath,
+				PackagePath:        importPath,
+				CommandPackageName: path.Base(importPath),
+				FunctionName:       val[lastDot+1:],
+			}
+		}
+		return &model.FuncRef{FunctionName: strings.Trim(val, "\"")}
+	}
+	lastDot := strings.LastIndex(val, ".")
+	if lastDot != -1 {
+		importPath := val[:lastDot]
+		return &model.FuncRef{
+			ImportPath:         importPath,
+			PackagePath:        importPath,
+			CommandPackageName: path.Base(importPath),
+			FunctionName:       val[lastDot+1:],
+		}
+	}
+	return &model.FuncRef{FunctionName: val}
+}
+
+func deriveLegacyProviderName(name string) string {
+	trimmed := name
+	for _, prefix := range []string{"Open", "New", "Get"} {
+		if strings.HasPrefix(trimmed, prefix) && len(trimmed) > len(prefix) {
+			trimmed = trimmed[len(prefix):]
+			break
+		}
+	}
+	if trimmed == "" {
+		trimmed = name
+	}
+	if len(trimmed) > 0 {
+		return strings.ToLower(trimmed[:1]) + trimmed[1:]
+	}
+	return trimmed
+}
+
+func enrichLegacyInitializer(ic *model.InitializerConfig, idx *moduleIndex, fallbackPkgName string) {
+	if ic == nil || ic.Func == nil || idx == nil {
+		return
+	}
+	impPath := ic.Func.ImportPath
+	if impPath == "" {
+		return
+	}
+	pkg, ok := idx.loadPackage(impPath)
+	if !ok {
+		return
+	}
+	pkgName := pkg.pkgName
+	if pkgName == "" {
+		pkgName = fallbackPkgName
+	}
+	if ifn, exists := pkg.funcs[ic.Func.FunctionName]; exists {
+		ic.SignatureParams = idx.resolveIndexedFuncParams(ifn, impPath, pkgName)
+		ic.SignatureKnown = true
+	}
+}
+
+func enrichLegacySharedProvider(sp *model.SharedProviderConfig, idx *moduleIndex, fallbackPkgName string) {
+	if sp == nil || sp.Func == nil || idx == nil {
+		return
+	}
+	impPath := sp.Func.ImportPath
+	if impPath == "" {
+		return
+	}
+	pkg, ok := idx.loadPackage(impPath)
+	if !ok {
+		return
+	}
+	pkgName := pkg.pkgName
+	if pkgName == "" {
+		pkgName = fallbackPkgName
+	}
+	if ifn, exists := pkg.funcs[sp.Func.FunctionName]; exists {
+		if cls, err := idx.classifyFuncResults(ifn, impPath, pkgName); err == nil {
+			sp.Type = cls.returnType
+			sp.CanonicalTypeKey = cls.canonicalTypeKey
+			sp.TypeImportPath = cls.typeImportPath
+			sp.TypePackageName = cls.typePackageName
+			sp.TypeImports = cls.typeImports
+			sp.ReturnsError = cls.returnsError
+		}
+		sp.SignatureParams = idx.resolveIndexedFuncParams(ifn, impPath, pkgName)
+		sp.SignatureKnown = true
+	}
+}
+
+func parseDirectivesFromDoc(
+	doc string,
+	filename string,
+	docStartLine int,
+	importPath, pkgName string,
+	fileImports []*ast.ImportSpec,
+	idx *moduleIndex,
+	pkgFuncs map[string]*ast.FuncDecl,
+	localFile *ast.File,
+) ([]*model.InitializerConfig, []*model.SharedProviderConfig, []*model.RequirementConfig, error) {
+	var inits []*model.InitializerConfig
+	var shared []*model.SharedProviderConfig
+	var reqs []*model.RequirementConfig
+	for lineIdx, line := range strings.Split(doc, "\n") {
+		lineNum := docStartLine + lineIdx
+		trimmed := strings.TrimSpace(line)
+		key, value, hasColon := strings.Cut(trimmed, ":")
+		if !hasColon {
+			continue
+		}
+		key = strings.ToLower(strings.TrimSpace(key))
+		value = strings.TrimSpace(value)
+		if key == DirectiveRequires {
+			parsedReqs, err := parseRequirementLine(value, filename, lineNum, importPath, pkgName, fileImports, true, idx, pkgFuncs, localFile)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+			reqs = append(reqs, parsedReqs...)
+			continue
+		}
+		if value == "" {
+			continue
+		}
+		if key == "initializer" || key == "initializers" {
+			for _, item := range splitSafe(value, ',') {
+				item = strings.TrimSpace(item)
+				if item == "" {
+					continue
+				}
+				fnName, inputs := parseGeneratorInputs(item)
+				ref := parseFuncRef(fnName)
+				if ref.ImportPath == "" && pkgName != "" && pkgName != "main" {
+					ref.ImportPath = importPath
+					ref.PackagePath = importPath
+					ref.CommandPackageName = pkgName
+				}
+				ic := &model.InitializerConfig{
+					Name:         ref.FunctionName,
+					Func:         ref,
+					Inputs:       inputs,
+					ReturnsError: true,
+					Filename:     filename,
+					Line:         lineNum,
+				}
+				enrichLegacyInitializer(ic, idx, pkgName)
+				inits = append(inits, ic)
+			}
+		} else if key == "shared provider" || key == "provider" {
+			var name, fn string
+			if strings.Contains(value, "=") {
+				namePart, fnPart, _ := strings.Cut(value, "=")
+				name = strings.TrimSpace(namePart)
+				fn = strings.TrimSpace(fnPart)
+			} else {
+				fn = strings.TrimSpace(value)
+				name = fn
+				if open := strings.IndexByte(name, '('); open != -1 {
+					name = name[:open]
+				}
+				if lastDot := strings.LastIndex(name, "."); lastDot != -1 {
+					name = name[lastDot+1:]
+				}
+				name = deriveLegacyProviderName(name)
+			}
+			fnName, inputs := parseGeneratorInputs(fn)
+			ref := parseFuncRef(fnName)
+			if ref.ImportPath == "" && pkgName != "" && pkgName != "main" {
+				ref.ImportPath = importPath
+				ref.PackagePath = importPath
+				ref.CommandPackageName = pkgName
+			}
+			sp := &model.SharedProviderConfig{
+				Name:         name,
+				Func:         ref,
+				Inputs:       inputs,
+				ReturnsError: true,
+				Filename:     filename,
+				Line:         lineNum,
+			}
+			enrichLegacySharedProvider(sp, idx, pkgName)
+			if sp.Type == "" && pkgFuncs != nil {
+				if decl, ok := pkgFuncs[ref.FunctionName]; ok && decl.Type != nil && decl.Type.Results != nil && len(decl.Type.Results.List) > 0 {
+					retType, _ := formatType(decl.Type.Results.List[0].Type)
+					sp.Type = retType
+					sp.TypeImportPath = importPath
+					sp.TypePackageName = pkgName
+					sp.ReturnsError = len(decl.Type.Results.List) > 1
+				}
+			}
+			shared = append(shared, sp)
+		}
+	}
+	return inits, shared, reqs, nil
+}
+
 func parseAttributes(attrs string, p *ParsedParam) {
 	parts := splitSafe(attrs, ';')
 	// Check if semicolon split looks valid (keys shouldn't contain commas)
@@ -1297,20 +1740,38 @@ func parseAttributes(attrs string, p *ParsedParam) {
 		}
 
 		switch key {
+		case "flag presence":
+			p.FlagPresence = true
+			p.Generator.Type = model.SourceTypeFlagPresence
 		case AttributeRequired:
 			p.Required = true
-		case AttributeGenerator:
+		case AttributeOptional:
+			p.Optional = true
+		case AttributeOptionalValue:
+			p.OptionalValue = true
+		case AttributeUnmatched, "unmatched argv", "unmatched-argv":
+			p.UnmatchedArgv = true
+		case AttributeGenerator, AttributeProvider, AttributeInject:
 			p.Generator.Type = model.SourceTypeGenerator
 			if val != "" {
-				if idx := strings.LastIndex(val, "."); idx != -1 {
+				fnExpr, inputs := parseGeneratorInputs(val)
+				p.Generator.Inputs = inputs
+				p.GeneratorQuoted = strings.Contains(fnExpr, "\"")
+				if idx := strings.LastIndex(fnExpr, "."); idx != -1 {
+					p.Generator.ExplicitlyQualified = true
+					imp := strings.Trim(fnExpr[:idx], "\"")
 					p.Generator.Func = &model.FuncRef{
-						ImportPath:   strings.Trim(val[:idx], "\""),
-						FunctionName: val[idx+1:],
+						ImportPath:         imp,
+						PackagePath:        imp,
+						CommandPackageName: path.Base(imp),
+						FunctionName:       fnExpr[idx+1:],
 					}
-					p.Generator.Func.PackagePath = p.Generator.Func.ImportPath
-					p.Generator.Func.CommandPackageName = path.Base(p.Generator.Func.ImportPath)
+					if !p.GeneratorQuoted {
+						p.Generator.Func.CommandPackageName = imp
+					}
 				} else {
-					p.Generator.Func = &model.FuncRef{FunctionName: val}
+					p.Generator.ExplicitlyQualified = false
+					p.Generator.Func = &model.FuncRef{FunctionName: fnExpr}
 				}
 			}
 		case AttributeRootContext, "constructor":
@@ -1318,35 +1779,23 @@ func parseAttributes(attrs string, p *ParsedParam) {
 		case AttributeParser:
 			p.Parser.Type = model.ParserTypeCustom
 			if val != "" {
-				if strings.Contains(val, "\"") {
-					// parser: "pkg/path".Func
-					// parser: "pkg".Func
-					lastDot := strings.LastIndex(val, ".")
-					if lastDot != -1 {
-						p.Parser.Func = &model.FuncRef{
-							ImportPath:   strings.Trim(val[:lastDot], "\""),
-							FunctionName: val[lastDot+1:],
-						}
-						p.Parser.Func.PackagePath = p.Parser.Func.ImportPath
-						p.Parser.Func.CommandPackageName = path.Base(p.Parser.Func.ImportPath)
-					} else {
-						p.Parser.Func = &model.FuncRef{FunctionName: val}
-					}
-				} else {
-					// parser: Func
-					// parser: pkg.Func
-					lastDot := strings.LastIndex(val, ".")
-					if lastDot != -1 {
-						p.Parser.Func = &model.FuncRef{
-							ImportPath:   val[:lastDot],
-							FunctionName: val[lastDot+1:],
-						}
-						p.Parser.Func.PackagePath = p.Parser.Func.ImportPath
-						p.Parser.Func.CommandPackageName = path.Base(p.Parser.Func.ImportPath)
-					} else {
-						p.Parser.Func = &model.FuncRef{FunctionName: val}
-					}
-				}
+				p.Parser.Func = parseFuncRef(val)
+			}
+		case AttributePlus, AttributePlusBare:
+			valLower := strings.ToLower(val)
+			if valLower == "reset" || valLower == "zero" {
+				p.PlusBare.Mode = valLower
+			} else if val != "" {
+				p.PlusBare.Mode = "func"
+				p.PlusBare.Func = parseFuncRef(val)
+			}
+		case AttributePlusValue, AttributePlusAssigned:
+			valLower := strings.ToLower(val)
+			if valLower == "set" {
+				p.PlusValue.Mode = "set"
+			} else if val != "" {
+				p.PlusValue.Mode = "func"
+				p.PlusValue.Func = parseFuncRef(val)
 			}
 		case AttributeAka, AttributeAlias, AttributeAliases:
 			vals := splitSafe(val, ',')
@@ -1357,6 +1806,11 @@ func parseAttributes(attrs string, p *ParsedParam) {
 				v = strings.TrimSpace(v)
 				if v != "" {
 					p.Flags = append(p.Flags, strings.TrimLeft(v, "-"))
+					if strings.HasPrefix(v, "--") {
+						p.LongFlags = append(p.LongFlags, strings.TrimPrefix(v, "--"))
+					} else if strings.HasPrefix(v, "-") {
+						p.ShortFlags = append(p.ShortFlags, strings.TrimPrefix(v, "-"))
+					}
 				}
 			}
 		case AttributeDefault:
@@ -1371,13 +1825,42 @@ func parseAttributes(attrs string, p *ParsedParam) {
 	}
 }
 
+func parseGeneratorInputs(function string) (string, []string) {
+	open := strings.IndexByte(function, '(')
+	if open < 0 || !strings.HasSuffix(strings.TrimSpace(function), ")") {
+		return strings.TrimSpace(function), nil
+	}
+	name := strings.TrimSpace(function[:open])
+	contents := strings.TrimSpace(function[open+1 : len(function)-1])
+	if contents == "" {
+		return name, nil
+	}
+	parts := splitSafe(contents, ',')
+	inputs := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			inputs = append(inputs, part)
+		}
+	}
+	return name, inputs
+}
+
 func parseParamDetails(text string) ParsedParam {
 	var p ParsedParam
 
-	if attrs, clean := extractParamAttributes(text); attrs != "" {
-		parseAttributes(attrs, &p)
-		text = clean
+	extractAttrs := func() {
+		for {
+			attrs, clean := extractParamAttributes(text)
+			if attrs == "" {
+				break
+			}
+			parseAttributes(attrs, &p)
+			text = clean
+		}
 	}
+
+	extractAttrs()
 
 	if strings.Contains(text, "(from parent)") {
 		p.Inherited = true
@@ -1399,7 +1882,7 @@ func parseParamDetails(text string) ParsedParam {
 			// fallback/ignore, though usually this regex implies digits
 			p.PositionalArgIndex = 0
 		}
-		text = rePositionalArg.ReplaceAllString(text, "")
+		text = strings.TrimSpace(rePositionalArg.ReplaceAllString(text, ""))
 	}
 
 	// Varargs constraints: 1...3 or ...
@@ -1416,17 +1899,35 @@ func parseParamDetails(text string) ParsedParam {
 				p.VarArgMax = 0
 			}
 		}
-		text = reVarArgRange.ReplaceAllString(text, "")
+		text = strings.TrimSpace(reVarArgRange.ReplaceAllString(text, ""))
 	}
 
-	flagMatches := reFlag.FindAllString(text, -1)
+	extractAttrs()
+
+	flagMatches := reFlag.FindAllStringSubmatch(text, -1)
 
 	seenFlags := make(map[string]bool)
-	for _, f := range flagMatches {
-		stripped := strings.TrimLeft(f, "-")
+	seenShort := make(map[string]bool)
+	seenLong := make(map[string]bool)
+	for _, match := range flagMatches {
+		flag := match[2]
+		stripped := strings.TrimLeft(flag, "-")
 		if !seenFlags[stripped] {
 			p.Flags = append(p.Flags, stripped)
 			seenFlags[stripped] = true
+		}
+		if strings.HasPrefix(flag, "--") {
+			name := strings.TrimPrefix(flag, "--")
+			if !seenLong[name] {
+				p.LongFlags = append(p.LongFlags, name)
+				seenLong[name] = true
+			}
+		} else if strings.HasPrefix(flag, "-") {
+			name := strings.TrimPrefix(flag, "-")
+			if !seenShort[name] {
+				p.ShortFlags = append(p.ShortFlags, name)
+				seenShort[name] = true
+			}
 		}
 	}
 
@@ -1437,7 +1938,7 @@ func parseParamDetails(text string) ParsedParam {
 		return p.Flags[i] < p.Flags[j]
 	})
 
-	clean := reFlag.ReplaceAllString(text, "")
+	clean := reFlag.ReplaceAllString(text, "$1")
 
 	clean = strings.ReplaceAll(clean, "()", "")
 	clean = strings.TrimSpace(clean)
@@ -1458,8 +1959,38 @@ func parseParamDetails(text string) ParsedParam {
 
 func formatType(expr ast.Expr) (string, error) {
 	switch t := expr.(type) {
+	case *ast.ParenExpr:
+		return formatType(t.X)
 	case *ast.Ident:
 		return t.Name, nil
+	case *ast.InterfaceType:
+		if t.Methods == nil || len(t.Methods.List) == 0 {
+			return "interface{}", nil
+		}
+		return "", fmt.Errorf("unsupported type: %T", t)
+	case *ast.ChanType:
+		v, err := formatType(t.Value)
+		if err != nil {
+			return "", err
+		}
+		switch t.Dir {
+		case ast.RECV:
+			return "<-chan " + v, nil
+		case ast.SEND:
+			return "chan<- " + v, nil
+		default:
+			return "chan " + v, nil
+		}
+	case *ast.MapType:
+		key, err := formatType(t.Key)
+		if err != nil {
+			return "", err
+		}
+		value, err := formatType(t.Value)
+		if err != nil {
+			return "", err
+		}
+		return "map[" + key + "]" + value, nil
 	case *ast.StarExpr:
 		s, err := formatType(t.X)
 		if err != nil {
@@ -1477,6 +2008,9 @@ func formatType(expr ast.Expr) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if t.Len != nil {
+			return "[" + formatArrayLenExpr(t.Len) + "]" + s, nil
+		}
 		return "[]" + s, nil
 	case *ast.Ellipsis:
 		s, err := formatType(t.Elt)
@@ -1484,7 +2018,60 @@ func formatType(expr ast.Expr) (string, error) {
 			return "", err
 		}
 		return "..." + s, nil
+	case *ast.FuncType:
+		var params []string
+		if t.Params != nil {
+			for _, p := range t.Params.List {
+				pt, err := formatType(p.Type)
+				if err != nil {
+					return "", err
+				}
+				count := len(p.Names)
+				if count == 0 {
+					count = 1
+				}
+				for i := 0; i < count; i++ {
+					params = append(params, pt)
+				}
+			}
+		}
+		var results []string
+		if t.Results != nil {
+			for _, r := range t.Results.List {
+				rt, err := formatType(r.Type)
+				if err != nil {
+					return "", err
+				}
+				count := len(r.Names)
+				if count == 0 {
+					count = 1
+				}
+				for i := 0; i < count; i++ {
+					results = append(results, rt)
+				}
+			}
+		}
+		resStr := ""
+		if len(results) == 0 {
+			resStr = ""
+		} else if len(results) == 1 && !strings.Contains(results[0], ",") {
+			resStr = " " + results[0]
+		} else {
+			resStr = " (" + strings.Join(results, ", ") + ")"
+		}
+		return "func(" + strings.Join(params, ", ") + ")" + resStr, nil
 	default:
 		return "", fmt.Errorf("unsupported type: %T", t)
+	}
+}
+
+func isBuiltinGoType(name string) bool {
+	switch name {
+	case "bool", "byte", "complex64", "complex128", "error", "float32", "float64",
+		"int", "int8", "int16", "int32", "int64", "rune", "string",
+		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "any":
+		return true
+	default:
+		return false
 	}
 }

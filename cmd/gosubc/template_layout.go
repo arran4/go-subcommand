@@ -5,11 +5,11 @@ package main
 import (
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 
 	go_subcommand "github.com/arran4/go-subcommand"
+	"github.com/arran4/go-subcommand/cmd"
 )
 
 var _ Cmd = (*TemplateLayout)(nil)
@@ -27,16 +27,22 @@ type UsageDataTemplateLayout struct {
 }
 
 func (c *TemplateLayout) Usage() {
-	err := executeUsage(os.Stderr, "layout_usage.txt", UsageDataTemplateLayout{c, false})
+	err := executeUsage(c.outputStderr(), "layout_usage.txt", UsageDataTemplateLayout{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
+func (c *TemplateLayout) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *TemplateLayout) commandPath() string { return "gosubc template layout" }
+
 func (c *TemplateLayout) UsageRecursive() {
-	err := executeUsage(os.Stderr, "layout_usage.txt", UsageDataTemplateLayout{c, true})
+	err := executeUsage(c.outputStderr(), "layout_usage.txt", UsageDataTemplateLayout{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
@@ -68,7 +74,7 @@ func (c *TemplateLayout) Execute(args []string) (err error) {
 			_ = hasValue
 			switch name {
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -81,7 +87,7 @@ func (c *TemplateLayout) Execute(args []string) (err error) {
 				}
 				found := false
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {
@@ -90,10 +96,28 @@ func (c *TemplateLayout) Execute(args []string) (err error) {
 		}
 	}
 
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
 	if !dashDashSeen && len(remainingArgs) > 0 {
 		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
 			return cmd().Execute(remainingArgs[1:])
 		}
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
 	}
 
 	if c.CommandAction != nil {
@@ -114,6 +138,7 @@ func (c *Template) NewTemplateLayout() *TemplateLayout {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
 	v.CommandAction = func(c *TemplateLayout) error {

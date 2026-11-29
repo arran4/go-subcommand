@@ -25,56 +25,49 @@ go install github.com/arran4/go-subcommand/cmd/gosubc@latest
 
 ## Getting Started
 
-### 1. Define Your Commands
+Keep action functions in an ordinary importable Go package, not `package main`. The generated executable imports that package and provides its own entry point.
 
-Create a Go file and define a function that will serve as your command. Add a comment above the function in the format `// FunctionName is a subcommand 'root-command sub-command...'`.
+Create a module:
 
-Example `main.go`:
-
-```go
-package main
+```sh
+mkdir my-app
+cd my-app
+go mod init example.com/my-app
+go mod edit -go=1.22
+cat > hello.go <<'GO'
+package myapp
 
 import "fmt"
 
-// PrintHelloWorld is a subcommand `my-app hello`
-// This command prints "Hello, World!" to the console.
-func PrintHelloWorld() {
+// Hello is a subcommand `my-app hello` -- Print a greeting.
+func Hello() {
     fmt.Println("Hello, World!")
 }
+GO
 ```
 
-### 2. Add a `generate.go` File
+Generate and run with a published tool version:
 
-Create a file named `generate.go` in the same directory (package `main`). This robust version checks if `gosubc` is installed; if not, it uses `go run` to fetch and run it. This ensures it works for everyone without manual installation steps.
-
-```go
-package main
-
-//go:generate sh -c "command -v gosubc >/dev/null 2>&1 && gosubc generate || go run github.com/arran4/go-subcommand/cmd/gosubc generate"
-```
-
-### 3. Generate the CLI
-
-Run `go generate` in your terminal:
-
-```bash
-go generate
-```
-
-This will create a `cmd/my-app` directory containing the generated CLI code.
-
-### 4. Run Your New CLI
-
-You can now run your newly generated CLI:
-
-```bash
+```sh
+go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.34 generate --emit-go-generate=false
 go run ./cmd/my-app hello
 ```
 
 Output:
-```
+
+```text
 Hello, World!
 ```
+
+For reproducible regeneration, save this complete file as `generate.go` alongside the action:
+
+```go
+package myapp
+
+//go:generate go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.34 generate --emit-go-generate=false
+```
+
+Run `go generate ./...` after changing action declarations. See the [compatibility guide](https://arran4.github.io/go-subcommand/docs/reference/compatibility/) for Go versions and the [documentation](https://arran4.github.io/go-subcommand/) for more examples.
 
 ## Comment Syntax Guide
 
@@ -256,20 +249,238 @@ Inside a `Flags:` block or inline/preceding comments, you can use the following 
 *   **Flags:** `-f`, `--flag`. One or more flag aliases.
 *   **Default Value:** `default: value` or `default: "value"`.
 *   **Required:** `required`. Marks a flag as required; generated execution returns an error if it is omitted.
+*   **Optional:** `optional`. Explicitly marks a positional argument as optional (e.g. `@1 (optional)`), allowing bare invocation to pass zero-values without requiring default-value annotations.
 *   **From Parent:** `from parent`. Maps a child parameter to a flag declared on an ancestor command.
 *   **Custom Parser:** `parser: Func` or `parser: "import/path".Func`. Uses a custom string parser for the parameter.
-*   **Generator:** `generator: Func` or `generator: "import/path".Func`. Populates the parameter from code instead of exposing it as a CLI flag.
+*   **Generator:** `generator: Func` or `generator: "import/path".Func`. Populates the parameter from code instead of exposing it as a CLI flag. Providers may name parameter dependencies, for example `generator: BuildClient(endpoint, token)`. Dependencies are bound first, providers run once per command execution in deterministic dependency order, and unknown dependencies or cycles fail generation with diagnostics.
 *   **Positional Argument:** `@N` (e.g., `@1`, `@2`). Maps the Nth positional argument (1-based) to this parameter.
 *   **Variadic Arguments:** `min...max` (e.g., `1...3`) or `...`. Maps remaining arguments to a slice.
 *   **Description:** Any remaining text is treated as the parameter description.
 
 Multiple parenthesized attributes can be combined with semicolons, for example `(required; parser: ParseThing)`.
 
+#### Optional-value flags
+
+**Since version:** v0.0.32 (GNU).
+
+`(optional value)` is an explicit flag contract supporting ordinary Go
+primitive types, pointers and slices. It distinguishes flag presence from value
+assignment:
+
+| Type | Omitted | Bare flag | Explicit value |
+|---|---|---|---|
+| `T` | Zero / default | Best-effort bare/default value | Parsed `T` |
+| `*T` | nil | Pointer to bare/default value | Pointer to parsed `T` |
+| `**T` | nil | Pointer to nil (`*p == nil`) | Pointer to pointer to parsed `T` |
+| `[]T` | Empty/nil | Append bare/default value | Append parsed `T` |
+| `[]*T` | Empty/nil | Append nil | Append pointer to parsed `T` |
+
+- For scalar `T`, omission, a bare flag, and an explicit zero value merge into the same Go value.
+- For `*T`, omission evaluates to `nil`, while a bare flag points to the bare/default value.
+- For `**T`, all three states are distinguishable for a single occurrence: `nil` (omitted), non-nil pointing to `nil` (bare), and non-nil pointing to `*T` (explicit value).
+- For `[]*T`, each occurrence is preserved losslessly: an omitted flag produces an empty/nil slice, `--flag` appends `nil`, and `--flag=value` appends `&value` (including `&""` for `--flag=`).
+- Scalar and single-pointer flags follow conventional last-occurrence-wins; slices accumulate in order.
+
+For the GNU parser, `--name` supplies the bare flag; `--name=value` supplies an
+explicit value; and `--name=` supplies an explicit empty string. Short forms
+`-n`, `-nvalue`, `-n=value`, and `-n=` are also supported. A following positional
+token is never consumed as the optional value. This keeps `--` and positional
+parsing unambiguous. The Go-flag backend rejects optional-value parameters
+because its native callback cannot distinguish a bare flag from an explicit
+boolean-looking value. Richer consumer-owned types (such as `sql.NullString`)
+can be constructed by using a `generator:` provider depending on the parsed
+optional flag parameter.
+
+`(optional value)` applies only to **named flags**, not positional arguments:
+an `@1` positional can instead be made omittable with `(optional)` or `(default: ".")`, and a
+variadic `...` tail can accept zero or more values. These are distinct from a
+flag that accepts `--name` and `--name=value`.
+
+`(optional value)` and `(generator: ...)` cannot populate **the same
+parameter**: one reads argv and the other obtains its value from a function.
+Generators **can consume** parsed optional flags as named dependencies:
+
+```go
+// Flags:
+//   raw: (optional value) --raw
+//   dest: (generator: ToNullString(raw))
+func Convert(raw []*string, dest *NullString) {}
+```
+
+Here `raw` preserves omitted, bare and explicit assigned occurrences; the
+consumer-owned `ToNullString(raw)` converts them into the `dest` type. A
+runnable version is included in `testdata/optional_value.go` and the compiled
+`templates/testdata/runtime/issue401_optional_value.txtar` scenarios.
+
+Providers can depend on `(flag presence)` parameters, just like other bound
+command values. Presence maps bind before any effectful provider, regardless of
+parameter declaration order, and are never acquired or closed as providers.
+The map describes flags consumed by that command's parser; inherited ordinary
+values remain available through `(from parent)`.
+`templates/testdata/runtime/issue403_presence.txtar` shows complete source,
+generated root/nested code and compiled GNU/Go-flag invocations. For example,
+`app --enabled=false -n 0 --label=` passes false/zero/empty values and
+`seen={"count":true,"enabled":true,"label":true}` to a local provider followed
+by an imported dependent provider. Output records `open:first`, `open:second`,
+the action, then `close:second` and `close:first`, once each. Nested commands also
+exercise inherited flags and a positional provider input. Partial acquisition
+failure closes only acquired resources; action errors retain precedence over
+cleanup errors. Help, usage, version and a sibling without providers acquire none.
+
 Generated files plan import identifiers for the complete file before rendering. Source import aliases and qualified default expressions are therefore preserved when possible and deterministically renamed when they collide with generated dependencies such as `flag`, `fmt`, or `os`.
+
+#### Unified `Requires` and Demand-Ordered Dependencies
+
+**Since version:** v0.0.34. Legacy selected-path initializers and shared providers: v0.0.33.
+
+Commands (executable Go functions or functionless `is a command` declarations) and native `.mdc` command definitions can declare lifecycle requirements and shared typed dependencies using the canonical `Requires:` directive:
+
+*   **Error-Only Mandatory Guards (`func(...) error`):** Selected-path guards execute after routing and flag parsing/validation and before any descendant action that selects them. Guards do not run for help, usage, version, or invalid parse requests.
+*   **Demand-Driven Typed Providers (`func(...) T` or `func(...) (T, error)`):** Providers execute lazily on demand per invocation when required by a selected guard or action parameter, are memoized across all consumers in the invocation, and are hoisted to the lowest safe common ancestor without widening execution scope.
+    *   **Important:** Unreferenced value-producing `Requires:` entries do **not** run eagerly unless marked explicitly with `(always)` (for example, `Requires: auth.AuditTrail (always)` for mandatory audit/setup returning `(T, error)`).
+*   **Single Unified Dependency Graph:** All requirements (comma-separated on one line and/or across multiple `Requires:` directives, with commas inside call arguments or quoted import paths preserved), guards, providers, typed parameters, and constructor-injected context participate in one DAG ordered topologically (`dep -> dependent`, breaking ties among independent mandatory steps by declaration order). Duplicate identical requirements on ancestors/descendants deduplicate safely; cycles, invalid signatures, and unimported qualifiers fail generation with source diagnostics.
+*   **Automatic Typed Binding & Disambiguation:** Action and guard parameters bind automatically by unique exact resolved Go type (including Go type aliases like `type UserAlias = auth.User`) without hijacking built-in CLI flag types or explicit CLI specifications. If multiple providers in scope supply the same type, disambiguate explicitly on the consumer with `(provider: ...)` (or `(generator: ...)` / `(inject: ...)`).
+*   **Opt-In Intra-Action Laziness:** For conditional execution paths (such as `--dry-run`), declare a callable action parameter (`func() (*T, error)` or infallible `func() *T` when the provider chain cannot return an error). If the callable is never invoked, the provider is never acquired.
+*   **Resource Cleanup & Isolation:** Providers returning `io.Closer` are automatically closed in exact reverse acquisition order on command completion or error. In-process repeated executions cleanly reset all memoized instances and errors.
+
+The examples below are excerpts; standalone `...` marks omitted Go source. For a complete runnable application, see the [scoped lifecycle guide](https://arran4.github.io/go-subcommand/docs/advanced/scoped-lifecycle/). The blank lines after metadata-only command comments are intentional.
+
+**Example A — Health-check hierarchy (demand-driven auth):**
+
+```go
+...
+
+// API is a command `app api` -- API endpoints.
+// Requires: auth.CurrentUser
+
+// Health is a subcommand `app api health` -- Health check without user acquisition.
+func Health() error {
+	fmt.Println("action:health")
+	return nil
+}
+
+...
+
+// Users is a command `app api users` -- User management.
+// Requires: auth.RequireAdmin
+
+// UsersList is a subcommand `app api users list` -- List users.
+func UsersList(user *auth.User) error {
+	fmt.Printf("action:users-list:%s\n", user.Role)
+	return nil
+}
+```
+
+`app api health` does not acquire a user. `app api users list` acquires the user once, checks authorization, then executes the action.
+
+**Example B — Comma-separated, `(always)`, lazy callable, and ambiguity override:**
+
+```go
+...
+
+// Admin is a command `app admin` -- Admin commands.
+// Requires: auth.RequireAdmin, auth.AuditTrail (always)
+// Requires: auth.CurrentUser
+
+// AdminPing is a subcommand `app admin ping` -- Admin ping.
+// Requires: auth.CurrentUser
+func AdminPing() error {
+	fmt.Println("action:admin-ping")
+	return nil
+}
+
+...
+
+// Jobs is a command `app jobs` -- Background jobs.
+// Requires: jobs.OpenClient, jobs.OpenStore, jobs.LoadMeta
+
+// JobsRun is a subcommand `app jobs run` -- Run jobs with lazy dependencies.
+//
+// Flags:
+//
+//	dryRun: --dry-run Skip opening store and client.
+//	checkErr: --check-err Invoke failing client twice to verify error caching.
+func JobsRun(dryRun bool, checkErr bool, client func() (*jobs.Client, error), meta func() *jobs.Meta) error {
+	m := meta()
+	if dryRun {
+		fmt.Printf("action:jobs-run:dry:%s\n", m.Version)
+		return nil
+	}
+	if checkErr {
+		_, err1 := client()
+		_, err2 := client()
+		fmt.Printf("action:jobs-run:check-err:%v:%v\n", err1 != nil, err1 == err2)
+		return err1
+	}
+	c1, err := client()
+	if err != nil {
+		return err
+	}
+	c2, err := client()
+	if err != nil {
+		return err
+	}
+	if c1 != c2 {
+		return fmt.Errorf("client instance not memoized")
+	}
+	fmt.Printf("action:jobs-run:live:%s:%s:%s\n", c1.Store.Env, c1.Store.RtID, m.Version)
+	return nil
+}
+
+...
+
+// DB is a command `app db` -- Database commands.
+// Requires: db.PrimaryDB, db.ReplicaDB
+
+// DBQuery is a subcommand `app db query` -- Query primary and replica connections.
+//
+// Flags:
+//
+//	replica: (provider: db.ReplicaDB) Replica connection.
+//	primary: (provider: db.PrimaryDB) Primary connection.
+func DBQuery(replica *db.Conn, primary *db.Conn) error {
+	fmt.Printf("action:db-query:%s:%s\n", replica.Role, primary.Role)
+	return nil
+}
+```
+
+`app admin ping` executes its mandatory authorization and audit requirements even without a typed action argument. `app jobs run --dry-run` invokes only the metadata callback, not the store/client providers; the live path requests the client twice and checks memoization. `app db query` selects the two same-type providers explicitly.
+
+In native `.mdc` configuration, the following complete metadata file can replace the corresponding `Admin` metadata-only source comment in the fixture (keep the other source declarations and the module's actual import paths):
+
+````markdown
+format-version: 1
+
+# Commands
+
+```command: app admin
+Description: Admin commands.
+Requires: "example.com/requiresapp/auth".RequireAdmin, "example.com/requiresapp/auth".AuditTrail (always)
+Requires: "example.com/requiresapp/auth".CurrentUser
+```
+````
+
+**Backwards Compatibility & Mixed Lifecycle:** Existing `Initializer:`, named `Shared provider:` / `Provider:` declarations (bound by parameter name before type fallback without mutating distinct shadowed-input scopes), and local `(generator: ...)` parameter annotations remain supported and participate in the unified dependency graph. Explicit guard/provider arguments (such as `Requires: auth.CurrentUser, auth.RequireAdmin(user)`) resolve through inferred dependency bindings, and mixed local + shared `io.Closer` resources close together in exact reverse acquisition order.
+
+For runnable examples and expected outputs, see the [scoped lifecycle guide](https://arran4.github.io/go-subcommand/docs/advanced/scoped-lifecycle/) and [feature recipes](https://arran4.github.io/go-subcommand/docs/usage/recipes/).
 
 #### Root constructor context
 
+**Since version:** v0.0.32.
+
 Use `(root context)` on a root-command parameter when the application, rather than argv or a runtime provider, owns a typed value for the command tree. The generated root stores it once and exposes `NewRootWithContext`; inherited child parameters use the embedded root field without redeclaring it.
+
+Constructor context and `(flag presence)` are independent inputs. A root or nested
+action may receive both inherited typed context and its own `map[string]bool`
+presence parameter. Context is never an argv flag or an execution-time provider;
+explicit false, zero and empty flag values still appear in the presence map.
+`templates/testdata/runtime/issue483_presence.txtar` contains the complete annotated source,
+generated root/grandchild snapshots and compiled GNU/Go-flag examples. For example,
+`app child grandchild --enabled=false -n 0 -l ""` reports the same supplied context
+and `seen={"count":true,"enabled":true,"label":true}`. The ordinary `NewRoot`
+constructor supplies zero context, while `NewRootWithContext` accepts imported
+typed context without changing flag binding. Help, usage and version execute no
+actions, and a reused tree receives a fresh presence map for each invocation.
 
 ```go
 // Root is a subcommand `app`.
@@ -371,6 +582,20 @@ input. For `io.Writer` and `io.WriteCloser`, pass `-` to select standard
 output. Generated usage repeats this direction-specific meaning, including for
 `default: -`. Names such as `stdin` and `stdout` remain ordinary file paths.
 
+### Invocation-Scoped Streams
+
+**Since version:** v0.0.33.
+
+Generated command trees support per-invocation stream dependency injection without mutable package-global state:
+
+*   `NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*RootCmd, error)`: Constructs a command tree with invocation-scoped options, including standard I/O streams configured via `opts.IO` (`CommandIO{Stdin, Stdout, Stderr}`).
+*   `NewRoot(name, version, commit, date string) (*RootCmd, error)`: Constructs a command tree using default system streams (`os.Stdin`, `os.Stdout`, `os.Stderr`).
+*   `generatedRunWithStreams(args []string, stdout, stderr io.Writer) int`: Executes the generated runner capturing generator help, usage, errors, and version in the supplied writers.
+*   `generatedRunWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int`: Executes the runner with custom input and output streams.
+
+When streams are configured via `RootOptions.IO`, generator-produced usage, help, version, and diagnostics are sent to the configured writers. When `-` is passed for an `io.Reader` or `io.Writer` parameter, it borrows the invocation's configured stream.
+
+
 ### Nesting Commands
 
 Nesting is implicit based on the command path string.
@@ -409,7 +634,11 @@ usage resource, and tests without colliding with the application root.
 
 Built-in `help` and `usage` commands also traverse nested subcommand paths
 (for example, `app help services list`) without invoking business actions or
-initializing generator-backed providers. Unrecognized command tokens on a
+initializing generator-backed providers. Help flags (`-h`, `--help`) provided
+after positional arguments (for example, `app extract https://example.com --help`)
+are recognized and display command usage immediately without executing the action
+or evaluating providers. Furthermore, leaf commands do not advertise fictitious
+child subcommands, accurately listing supported flags including `-h, --help`. Unrecognized command tokens on a
 non-positional parent fail with an `unknown command` error rather than falling
 through to the parent action. `--` preserves positional-argument semantics so a
 token after it is not treated as a subcommand.
@@ -571,6 +800,236 @@ Generates the Go code for your CLI.
 *   `--man-dir <path>`: Directory to write man pages to.
 *   `--replace-template <alias>=<file>|<dir>|<txtar>`: Overlays custom templates onto built-in generation templates.
 *   `--emit-go-generate=false`: Do not add a nested `//go:generate` directive to the generated executable. The default is `true` for compatibility; use this when the project owns one canonical, pinned generation command.
+*   `--regenerate-command <command>`: Record the project's pinned canonical regeneration command in generated `cmd/AGENTS.md`.
+*   `--config <path>`: Read an optional version-one project configuration (`.mdconf`, `.mdc`, or `.json`). Explicit command-line flags override configuration values, and configuration values override built-in defaults. Unknown keys and unsupported versions fail before generation.
+
+#### Generation configuration
+
+**Since version:** v0.0.32.
+
+Configuration is opt-in. Both candidate native extensions, `.mdconf` and `.mdc`,
+accept top-level generator settings, without a `# Configuration` heading:
+
+```text
+format-version: 1
+cli-parser: gnu
+recursive: true
+emit-go-generate: false
+paths:
+- commands
+- internal/actions
+```
+
+Run `gosubc generate --config gosubc.mdc`. Explicit `--recursive=false` and
+`--prov-version=` override file values even though they supply zero/empty values.
+Native keys ignore case, hyphens and underscores. `version: 1` remains an alias
+for `format-version: 1`; declaring both is an error. Supported settings are
+`dir`, `man-dir`, `parser-name`, `cli-parser`, `paths`, `recursive`, `force`,
+`clean`, `replace-templates`, `project-provenance` (alias `project`), `timestamp`,
+`emit-go-generate`, `prov-version`, `prov-commit`, and `prov-date`.
+Lists accept comma-separated strings, JSON string arrays, or Markdown list entries
+after an empty list setting. Strings may be quoted; booleans accept true/false,
+yes/no, and 1/0. Invalid values, duplicate or conflicting aliases, unknown keys,
+and unsupported headings fail with the source filename and line number.
+
+JSON uses lower-camel-case names and a required `version` field:
+
+```json
+{
+  "version": 1,
+  "cliParser": "gnu",
+  "recursive": true,
+  "emitGoGenerate": false
+}
+```
+
+The configuration file is only read by `gosubc generate --config`; generated
+applications do not read it at runtime. `--config` is also safe for pinned
+generation scripts because malformed input and unknown keys are rejected.
+Native files also support the command/documentation/man appendices described
+below. JSON remains a generator-settings compatibility reader. `min-gosubc`,
+typed template variables, multiple generation targets and setup questions remain
+tracked in #63. Unsupported sections such as `# Variables` are rejected; no
+placeholder template-variable API is exposed.
+
+Programmatic callers use `GenerateCLIConfiguredWithOptions(GenerateCLIOptions{...})`
+and set `ExplicitFlags` to preserve supplied options over file values. Keys may be
+Go parameter names (for example `emitGoGenerate`) or documented flag aliases.
+`GenerateCLIConfiguredCommand` retains its original signature and treats its
+arguments as fallback values. Neither API inspects process arguments.
+
+For commands that need presence independently of value, annotate a
+`map[string]bool` parameter with `(flag presence)` in the `Flags:` block:
+
+```go
+// Show is a subcommand `app show` reports explicit overrides.
+//
+// Flags:
+//
+//     count: --count -n (default: 7) Item count.
+//     seen: (flag presence) Explicit parameters.
+func Show(count int, seen map[string]bool) {
+    fmt.Printf("count=%d explicit=%t\n", count, seen["count"])
+}
+```
+
+`app show` prints `count=7 explicit=false`; `app show --count=0` prints
+`count=0 explicit=true`. GNU and Go-flag parsers supply a fresh map keyed by Go
+parameter name, normalizing aliases and recording only flags actually consumed
+on that command. Flag-looking values and arguments after `--` do not mark flags.
+The map is not a CLI flag and does not appear in help. It cannot be positional,
+inherited, required, or combined with defaults, aliases, custom parsers or providers.
+
+#### Application metadata and root actions
+
+An ordinary annotated function registers an action. Functionless metadata uses
+the distinct `is a command` declaration on a package or standalone Go comment.
+Command paths must be enclosed in backticks; unquoted metadata paths are rejected.
+The same declaration describes roots and child commands.
+
+These shared actions are used in the three variants below:
+
+```go
+// Generate is a subcommand `app generate` -- Generate jobs.
+func Generate() { fmt.Println("generate") }
+
+// Show is a subcommand `app config show` -- Show settings.
+func Show() { fmt.Println("show") }
+```
+
+With just these functions in `package commands`, the root is implicit:
+
+```text
+app                 [implicit root: help/usage]
+├── generate        [Generate()]
+└── config          [implicit parent]
+    └── show        [Show()]
+```
+
+To give that root explicit metadata, place this comment above the package line:
+
+```go
+// App is a command `app` -- Manage jobs.
+// More application help.
+package commands
+```
+
+```text
+app                 [explicit metadata: help/usage; no root action]
+├── generate        [Generate()]
+└── config          [implicit parent]
+    └── show        [Show()]
+```
+
+To make bare invocation execute an action, declare a real function instead:
+
+```go
+// RootAction is a subcommand `app` -- A real root action.
+//
+// Flags:
+//
+//     name: --name (default: "root") Root label.
+func RootAction(name string) { fmt.Println("root:" + name) }
+```
+
+```text
+app                 [explicit root action: RootAction(name)]
+├── generate        [Generate()]
+└── config          [implicit parent]
+    └── show        [Show()]
+```
+
+The default GNU backend produces these results (help is written to stderr):
+
+| Invocation | Implicit root | Metadata-only root | Action-bearing root |
+| --- | --- | --- | --- |
+| `app` | Help, status 0 | Described help, status 0 | `root:root`, status 0 |
+| `app help` | Help, status 0 | Described help, status 0 | Help, status 0 |
+| `app unknown` | Unknown-command error, status 1 | Unknown-command error, status 1 | Unknown-command error, status 1 |
+| `app generate` | `generate`, status 0 | `generate`, status 0 | `generate`, status 0 |
+
+Go-flag retains its existing executable-root positional fallback; functionless
+roots reject unknown commands on both backends. Built-in help, usage and version
+remain available. A literal `app root` action (and its aliases) is a child; it is
+never the application metadata declaration or an implicit default action.
+
+One metadata declaration per canonical command is allowed across Go and config.
+If a real action also exists, it remains executable: a nonempty metadata short
+description overrides its short description, long help is appended, aliases are
+combined and validated, and conflicting parser/default-route declarations fail.
+Metadata does not create or remove the action. Root aliases still require a real
+action under the existing routing rules; metadata must address canonical paths.
+
+Metadata-only roots may select an existing `Default route: config show` or
+`Default route: help config show`; ordinary routing performs the dispatch.
+Metadata cannot declare flags, positionals or providers without a typed Go source;
+these forms fail during generation. Typed functionless root flags remain follow-up
+work under #63/#522. Do not add a dummy root action to attach metadata. The legacy
+`is a command` spelling on function comments remains ignored with a warning;
+action functions use `is a subcommand`.
+
+#### Native command and documentation appendices
+
+A native `.mdc` or `.mdconf` file can describe the same commands without Go comment
+markers. Generator settings come first, followed by optional sections:
+
+~~~text
+format-version: 1
+emit-go-generate: false
+
+# Commands
+
+```command: app
+Description: Manage jobs.
+More application help.
+```
+
+```command: app config
+Description: Inspect configuration.
+Aliases: c
+```
+
+# Documentation
+
+```markdown: app file=docs/overview.md
+```
+
+```text: app config
+Additional configuration help.
+```
+
+# Man content
+
+```man: app EXAMPLES
+app generate
+```
+~~~
+
+`gosubc generate --config gosubc.mdc --man-dir man` produces root and child man
+pages, including `man/app.1`. Native and Go declarations use the same normalized
+comment parser and generate identical command code and help. Description,
+aliases, `CLI-Parser` and default-route directives keep their command-scoped meaning.
+An otherwise empty metadata declaration is valid and does not imply an action.
+
+Documentation targets must already exist as actions, declared metadata or
+implicit parents. Text/Markdown is appended literally to help and descriptions
+in man pages; it is not a scripting/template language. Man appendix section names
+are uppercase, with underscores for spaces; standard sections cannot be replaced.
+Duplicate sections/declarations and malformed or mismatched fences are errors.
+Use a longer opening/closing backtick fence when the body contains shorter fences.
+
+External references resolve relative to the config file: `markdown` accepts
+`.md`/`.markdown`, and `text` or `man` accepts `.txt`/`.text`. Quote file paths
+containing spaces. Absolute/escaping paths, missing files, invalid UTF-8 and
+inline-plus-file combinations are rejected. The filesystem loader constrains
+external symlinks to the configuration directory. Referenced text is included
+once as literal content; it cannot recursively include other files.
+
+`LoadGenerateConfigFS` supports hermetic filesystem readers, and
+`GenerateOptions.CommandDeclarations` passes normalized source blocks to
+`commentv1` without file I/O. Generated applications neither read the config nor
+depend on go-subcommand at runtime. Parsing, validation and rendering finish
+before `--clean` removes owned old output, so invalid metadata preserves it.
 
 ### Importable dispatcher output
 
@@ -621,25 +1080,108 @@ Generates release configuration.
 
 ### Parser Backend Configuration
 
+### Generated parser and process errors
+
+**Since version:** v0.0.32.
+
+Generated applications expose `ErrUsage` and `UsageError` in their own `cmd`
+package, with no go-subcommand runtime dependency. Callers can classify errors
+without inspecting their messages:
+
+```go
+var usage *cmd.UsageError
+if errors.Is(err, cmd.ErrUsage) && errors.As(err, &usage) {
+    fmt.Printf("%s: kind=%s flag=%s\n", usage.CommandPath, usage.Kind, usage.Flag)
+}
+```
+
+`UsageError.Kind` distinguishes no selected command (when requested), unknown commands, unknown flags, missing flag
+values, invalid supplied values, invalid positional arguments, and missing
+required flags. `CommandPath` is the canonical command path; `Flag` is the
+supplied name without leading dashes where applicable. `Err` preserves the
+underlying parser cause, and `Message` controls presentation. Both `errors.Is`
+and `errors.As` work through ordinary wrapping. Application-supplied usage errors
+and explicit exit errors pass through dispatch with their wrappers intact.
+
+Generated `main.go` delegates to testable helpers in `process.go`. Only main calls
+`os.Exit`; rendering and status selection are separate. Status precedence is:
+
+1. An explicit `cmd.ErrExitCode`, detected with `errors.As`, including codes 0
+   and 1 and custom nonzero codes.
+2. The typed usage category's default status 1.
+3. The historical unclassified-error fallback status 1.
+
+An explicit status takes precedence even when its cause requests help. A nil
+inner cause suppresses error output, including through a wrapper; a nonnil inner
+cause prints `Error: <cause>` to stderr even when the explicit status is 0.
+Ordinary help and usage keep their existing successful behaviour and do not
+acquire business providers. Go-flag retains the standard library's parsing
+grammar and value implementations; its adapter classifies failures at their
+source and renders a parser diagnostic once.
+
+For example, an ordinary action can return
+`fmt.Errorf("validation: %w", &cmd.ErrExitCode{Code: 2, Err: err})` to select status
+2, while an internal error may select 3. This does not change the default fallback
+or install a global policy callback. The standalone source, generated error
+contract and exact invocation outputs are in
+`templates/testdata/issue523.go.txtar`.
+
+This supplies gogenmux's typed parser classification and wrapped explicit statuses.
+The declarative no-command policy below also covers bare invocation. Removing its
+custom main template still requires version/build metadata (including `builtBy` and propagation), version-output
+customization, and its validation/internal default classification and rendering
+contract. Those facilities remain separate work under #479/#503.
+
+### Require a selected command
+
+**Since version:** v0.0.32.
+
+Add the accepted execution policy to functionless root metadata:
+
+```go
+// App is a command `app` -- Run jobs.
+// No command: error
+package commands
+```
+
+The equivalent native config block is:
+
+~~~text
+format-version: 1
+# Commands
+```command: app
+Description: Run jobs.
+No command: error
+```
+~~~
+
+Bare `app` and `app --` now return `cmd.UsageError` with kind
+`cmd.UsageNoCommand`, canonical path `app`, no flag and no inner cause.
+The generated process prints `Error: no command provided` on stderr and exits 1.
+`errors.Is(err, cmd.ErrUsage)` and `errors.As` work through wrapping; an explicit
+`cmd.ErrExitCode` still overrides the status. Unknown commands retain their own
+`cmd.UsageUnknownCommand` category.
+
+When the declaration is absent, bare invocation keeps existing help/status 0.
+This root-only policy conflicts with any real root action or `Default route:`,
+including help routes; generation rejects those combinations. It is independent
+of routing. `help`, `usage`, `--help` and `version` retain normal behavior without
+business providers. A bare `--` selects no command; `-- run` remains an unknown
+command after the routing terminator. Ordinary nested actions, aliases, inherited
+flags and positionals retain parser behavior. Functionless root flags still
+require separate typed binding support under #63/#522.
+
+See [No-command policy](docs/content/docs/advanced/no-command-policy.md) and
+`templates/testdata/issue524.go.txtar` for compiled Go/config examples and exact
+stdout/stderr/status snapshots on GNU and Go-flag.
+
 ### Generated application Go compatibility
 
-The Go version needed to run `gosubc` is separate from the version supported by
-the generated application. Generated command packages require **Go 1.16 or
-newer** because they use standard-library embedding and `io/fs`.
+The supported generated-code floor is Go 1.22. The generator's own toolchain can advance independently. See the [compatibility matrix](https://arran4.github.io/go-subcommand/docs/reference/compatibility/) for version-specific requirements and isolated build-time tooling.
 
-The generator reads the target module's `go` directive and adapts its output:
-
-| Target module version | Generated compatibility form |
-| --- | --- |
-| Go 1.16–1.17 | `interface{}` and local loops (no `slices`) |
-| Go 1.18–1.20 | `any` and local loops |
-| Go 1.21+ | `any` and `slices.Contains` |
-
-Generation fails before writing output when a target module declares Go 1.15 or
-older. The compatibility forms are regression-tested as generated source.
-* `--parser-name` configures the source/comment parser behavior used to read your files. (Default: `commentv1`)
-* `--cli-parser` configures the runtime argv parser behavior generated in your binary. (Default: `gnu`)
-* parameter `parser:` specifies a custom value parser for reading your types out of flag/positional arguments.
+* `--parser-name` selects the source/comment parser (default `commentv1`).
+* `--cli-parser` selects the generated argv parser (default `gnu`).
+* Parameter `parser:` selects a custom value parser.
 
 ### Target-aware source discovery
 
@@ -662,6 +1204,89 @@ The generated command tree is valid for that selected target, not a universal
 mixture of mutually exclusive platform implementations. Compile or package the
 result using the same target values. Empty target fields retain the generator
 host defaults.
+
+#### `plus-minus` runtime parser
+
+**Since version:** v0.0.32.
+
+Set `--cli-parser plus-minus` or use `CLI-Parser: plus-minus` on a command.
+This backend implements a dedicated command-scoped parser with atomic staging and validation (#464):
+
+| Token | Meaning |
+| --- | --- |
+| `-a`, `+a` | Enable/disable short boolean `a`. |
+| `-ab`, `+ab` | Enable/disable short booleans `a` and `b` in a cluster. |
+| `--a`, `++a` | One-character long option named `a`, distinct from short namespace. |
+| `--ab`, `++ab` | Long options named `ab`, independent of short clusters. |
+| `-n 5`, `-n5`, `-n=5` | Value-taking short option. |
+| `-abn5`, `-abn=5` | Short cluster with trailing attached value. |
+| `--count=3`, `--count 3` | Value-taking long option. |
+| `++count`, `++count=3` | Explicitly configured nonboolean plus operation (#531). |
+| `--` | Delimiter terminating option scanning and routing; remaining tokens are literal. |
+
+Scalar toggles are last-wins, preserve absent defaults, and track explicit
+presence for both polarities and all aliases. A long boolean may take an explicit
+Go boolean value such as `--enabled=false`. Short booleans reject `=` assignments.
+When values resemble options, attached assignment is required (`--label=--verbose`).
+Interspersed options after positional arguments are accepted within the same command scope
+while preserving positional argument ordering (#534). Subcommand boundaries yield
+unconsumed arguments to the child command. Unambiguous parent options can be supplied
+before or after child commands; child-declared options shadow parent options without conflict.
+Required parent flags are validated across the selected command path: supplying the flag either
+before or after child dispatch satisfies the requirement, while omitting it reports typed
+`cmd.UsageMissingRequiredFlag` from the selected leaf command without premature mutation or acquisition.
+
+In mixed parser trees (e.g. plus-minus root with GNU or Go-flag child commands), staged parent
+option mutations are committed only after child option parsing, required-flag validation, and
+positional argument validation all succeed. Any child failure or missing child positional argument
+prevents parent commits and prevents parent I/O side effects.
+
+Nonboolean plus operations have no implicit behavior and require explicit consumer
+configuration (#531):
+- `(plus: reset)` or `(plus-bare: reset)`: resets to declared default.
+- `(plus-bare: zero)`: sets to zero value.
+- `(plus: FuncName)` or `(plus-bare: FuncName)`: calls consumer function `func() (T, error)`.
+- `(plus-value: set)`: standard value assignment under `+`/`++` prefix.
+- `(plus-value: FuncName)`: calls consumer function `func(string) (T, error)`.
+
+Standalone `++` after `--` is intentionally undefined in this release (#532).
+Generated Go code remains strictly compatible with Go 1.22 (#542).
+
+See the [plus/minus parser guide](https://arran4.github.io/go-subcommand/docs/advanced/plus-minus-parser/).
+`templates/testdata/runtime/issue464.txtar` records source comments, complete
+generated artifacts/help and exact compiled invocations, including mixed-backend
+subtrees. GNU and Go-flag keep their existing grammars. Optional-value flags are available in GNU only.
+
+##### Opt-in Unmatched Argv Filter (`plus-minus` only)
+
+**Since version:** v0.0.33.
+
+Commands using the `plus-minus` parser backend can opt in to receiving otherwise-unrecognized command-line arguments (such as signed numeric values `-0.1`, `+0.1`, unknown flags, or arbitrary foreign options) directly in a `[]string` action parameter marked with `(unmatched)` (#550):
+
+```go
+// Volume is a subcommand `app volume`
+// CLI-Parser: plus-minus
+//
+// Flags:
+//
+//	player: --player Target player.
+//	args: (unmatched) Unmatched arguments collected verbatim.
+func Volume(player string, args []string) error {
+	// ...
+}
+```
+
+- **Doc comment syntax variants:** `(unmatched)`, `(unmatched argv)`, and `(unmatched-argv)`.
+- **Backend requirement:** Supported exclusively with `CLI-Parser: plus-minus`. Non-`plus-minus` backends (`gnu`, `go-flag`) are rejected at generation time with clear error diagnostics.
+- **Model constraints:** The parameter must have Go type `[]string`. It cannot be combined with positional parameters (`@1`), variadic tails (`...string`), `(optional value)`, defaults, providers, constructors, or flag aliases. At most one unmatched parameter is permitted per command.
+- **Argv semantics:**
+  - Known options, aliases, and recognized short clusters continue to be parsed normally.
+  - Unmatched arguments are passed verbatim as `[]string` without splitting clusters or creating synthetic flags.
+  - Any short cluster containing an unrecognized character (e.g. `-az` where `z` is unknown) is not partially committed; the whole cluster is preserved in `args`.
+  - Once an unmatched argument or unknown token is encountered at a parent command, subcommand routing is frozen: subsequent arguments cannot dispatch child subcommands.
+  - Trailing arguments after `--` are collected verbatim into `args`.
+  - The collector parameter is internal to the action and never appears in usage, `--help`, or man pages.
+
 
 #### Runtime Parser Backends
 By default, the `gnu` backend is used, featuring clustered short flags (e.g., `-abc` is identical to `-a -b -c`).
@@ -690,7 +1315,7 @@ A parent parsing its argv according to its own backend scopes the argv entirely 
 The `go-flag` backend integrates directly with the Go standard library `flag.FlagSet`, meaning it strictly ignores GNU-style clustered short options. A flag invoked as `-abc` evaluates specifically as the exact declared flag named `abc` if it exists. If `abc` is undeclared, it strictly returns an unknown flag error rather than being parsed as `-a -b -c`. It handles single dashes natively (so `-in README.md` is fully supported), and supports boolean toggles intuitively. Go-flag halts parsing explicitly on its first seen positional argument, exactly as defined by the flag standard library. Both `-name=value` and `--name=value` syntaxes are accepted.
 All arguments preceding an explicit '--' are correctly resolved and parsed to correctly segregate positional offsets accurately across all backends natively supporting them. Unknown flags will properly log unrecognized syntax per the target backend structure. Standard `-h` and `--help` return FlagSet help behavior if undeclared, but explicitly declared `h` / `help` are treated as ordinary registered flags.
 
-`plus-minus` is a reserved parser name for tracking future `+x`/`-x` style toggle parser additions (tracked via #464).
+The `plus-minus` parser is described above.
 
 
 #### Replace CLI-Parser Backends

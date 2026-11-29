@@ -5,26 +5,21 @@ weight: 2
 
 # Installation
 
-To use **Go Subcommand**, you need to install the `gosubc` CLI tool.
+`gosubc` is a build-time generator, not a runtime library. Install the current published release:
 
-## Prerequisites
-
-*   **Go**: Version 1.18 or later.
-
-## Installing `gosubc`
-
-Run the following command to install the latest version:
-
-```bash
-go install github.com/arran4/go-subcommand/cmd/gosubc@latest
+```sh
+go install github.com/arran4/go-subcommand/cmd/gosubc@v0.0.34
+gosubc version
 ```
 
-Verify the installation:
+Ensure your Go binary directory (normally `$(go env GOPATH)/bin` unless GOBIN is set) is on PATH.
 
-```bash
-gosubc --help
+Alternatively, run a pinned version directly from your module:
+
+```sh
+go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.34 generate --emit-go-generate=false
 ```
 
-## Adding to Your Project
+Use `@latest` for exploration, or a release tag for repeatable builds.
 
-You don't need to import `go-subcommand` in your application logic files unless you are using specific helper types. The generated code will reside in a separate package (usually `cmd/appname`).
+For required Go versions, including older application targets, see [Compatibility](../../reference/compatibility/). Next: [Getting started](../../usage/getting-started/).

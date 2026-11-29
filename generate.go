@@ -43,6 +43,26 @@ type FileWriter interface {
 	ReadDir(path string, ops ...any) ([]fs.DirEntry, error)
 }
 
+// FileRemover is an optional FileWriter capability used only by migrations
+// which must remove an obsolete generated file.  It is deliberately separate
+// from FileWriter so existing user implementations of FileWriter remain source
+// compatible.
+type FileRemover interface {
+	Remove(path string) error
+}
+
+// FileRenamer is an optional FileWriter capability used for a case-only
+// generated-file migration on case-insensitive filesystems.
+type FileRenamer interface {
+	Rename(oldPath, newPath string) error
+}
+
+// FileIdentity is an optional FileWriter capability for determining whether
+// two spellings refer to one underlying file.
+type FileIdentity interface {
+	SameFile(path1, path2 string) (bool, error)
+}
+
 // OSFileWriter implements FileWriter using os package
 type OSFileWriter struct{}
 
@@ -64,18 +84,61 @@ func (w *OSFileWriter) ReadDir(path string, ops ...any) ([]fs.DirEntry, error) {
 	}
 	return os.ReadDir(path)
 }
+func (w *OSFileWriter) Remove(path string) error { return os.Remove(path) }
+func (w *OSFileWriter) Rename(oldPath, newPath string) error {
+	return os.Rename(oldPath, newPath)
+}
+func (w *OSFileWriter) SameFile(path1, path2 string) (bool, error) {
+	first, err := os.Stat(path1)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	second, err := os.Stat(path2)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return os.SameFile(first, second), nil
+}
 
 // CollectingFileWriter collects files and directories to be written
 type CollectingFileWriter struct {
-	Files map[string][]byte
-	Dirs  map[string]bool
+	Files   map[string][]byte
+	Dirs    map[string]bool
+	Deletes map[string]bool
+	Renames map[string]string
 }
 
 func NewCollectingFileWriter() *CollectingFileWriter {
 	return &CollectingFileWriter{
-		Files: make(map[string][]byte),
-		Dirs:  make(map[string]bool),
+		Files:   make(map[string][]byte),
+		Dirs:    make(map[string]bool),
+		Deletes: make(map[string]bool),
+		Renames: make(map[string]string),
 	}
+}
+
+func (w *CollectingFileWriter) Remove(path string) error {
+	delete(w.Files, path)
+	w.Deletes[path] = true
+	return nil
+}
+
+func (w *CollectingFileWriter) Rename(oldPath, newPath string) error {
+	if content, ok := w.Files[oldPath]; ok {
+		delete(w.Files, oldPath)
+		w.Files[newPath] = content
+	}
+	return nil
+}
+
+func (w *CollectingFileWriter) SameFile(path1, path2 string) (bool, error) {
+	return path1 == path2, nil
 }
 
 func (w *CollectingFileWriter) WriteFile(path string, content []byte, perm os.FileMode) error {
@@ -200,7 +263,7 @@ func (w *CollectingFileWriter) Verify(writer FileWriter, force bool) error {
 						continue
 					}
 					fullPath := filepath.Join(dir, entry.Name())
-					if _, ok := w.Files[fullPath]; !ok {
+					if _, ok := w.Files[fullPath]; !ok && !w.Deletes[fullPath] && w.Renames[fullPath] == "" {
 						return fmt.Errorf("file %s is present in the directory but not in the generated set (use --force to ignore)", fullPath)
 					}
 				}
@@ -211,12 +274,30 @@ func (w *CollectingFileWriter) Verify(writer FileWriter, force bool) error {
 }
 
 func (w *CollectingFileWriter) Commit(writer FileWriter) error {
+	for oldPath, newPath := range w.Renames {
+		renamer, ok := writer.(FileRenamer)
+		if !ok {
+			return fmt.Errorf("cannot rename legacy generated file %s to %s: supplied FileWriter does not implement FileRenamer", oldPath, newPath)
+		}
+		if err := renamer.Rename(oldPath, newPath); err != nil {
+			return fmt.Errorf("failed to rename legacy generated file %s to %s: %w", oldPath, newPath, err)
+		}
+	}
 	for path, content := range w.Files {
 		if err := writer.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return fmt.Errorf("failed to create directory %s: %w", filepath.Dir(path), err)
 		}
 		if err := writer.WriteFile(path, content, 0644); err != nil {
 			return fmt.Errorf("failed to create file %s: %w", path, err)
+		}
+	}
+	for path := range w.Deletes {
+		remover, ok := writer.(FileRemover)
+		if !ok {
+			return fmt.Errorf("cannot remove obsolete generated file %s: supplied FileWriter does not implement FileRemover", path)
+		}
+		if err := remover.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("failed to remove file %s: %w", path, err)
 		}
 	}
 	return nil
@@ -359,6 +440,8 @@ func GetProvenance(replaceTemplates []string, projectProvenance bool, timestamp 
 
 // GenerateOptions carries optional generator settings that do not change the legacy positional API.
 type GenerateOptions struct {
+	// CommandDeclarations are functionless metadata and documentation sources.
+	CommandDeclarations []parsers.CommandDeclaration
 	// CLIParser is the generation-wide runtime CLI parser backend fallback.
 	CLIParser string
 	// DispatcherPackage selects importable dispatcher output. When set, gosubc
@@ -368,6 +451,9 @@ type GenerateOptions struct {
 	// SuppressGoGenerate omits the nested go:generate directive from generated
 	// main.go. Its zero value retains the compatible default of emitting it.
 	SuppressGoGenerate bool
+	// RegenerationCommand is the project-owned, pinned command described in
+	// generated AGENTS.md. An empty value emits generic safe guidance.
+	RegenerationCommand string
 }
 
 func extractGenerateOptions(ops []any) GenerateOptions {
@@ -375,6 +461,7 @@ func extractGenerateOptions(ops []any) GenerateOptions {
 	for _, opt := range ops {
 		switch value := opt.(type) {
 		case GenerateOptions:
+			result.CommandDeclarations = append(result.CommandDeclarations, value.CommandDeclarations...)
 			if value.CLIParser != "" {
 				result.CLIParser = value.CLIParser
 			}
@@ -384,7 +471,13 @@ func extractGenerateOptions(ops []any) GenerateOptions {
 			if value.SuppressGoGenerate {
 				result.SuppressGoGenerate = true
 			}
+			if value.RegenerationCommand != "" {
+				result.RegenerationCommand = value.RegenerationCommand
+			}
 		case *GenerateOptions:
+			if value != nil {
+				result.CommandDeclarations = append(result.CommandDeclarations, value.CommandDeclarations...)
+			}
 			if value != nil && value.CLIParser != "" {
 				result.CLIParser = value.CLIParser
 			}
@@ -393,6 +486,9 @@ func extractGenerateOptions(ops []any) GenerateOptions {
 			}
 			if value != nil && value.SuppressGoGenerate {
 				result.SuppressGoGenerate = true
+			}
+			if value != nil && value.RegenerationCommand != "" {
+				result.RegenerationCommand = value.RegenerationCommand
 			}
 		}
 	}
@@ -424,7 +520,7 @@ func resolveCLIParser(local, fallback string) (string, error) {
 	case "go-flag":
 		return backend, nil
 	case "plus-minus":
-		return "", fmt.Errorf("cli-parser %q is reserved for issue #464 and is not implemented", backend)
+		return backend, nil
 	default:
 		return "", fmt.Errorf("unsupported cli-parser %q", backend)
 	}
@@ -437,22 +533,63 @@ func resolveCLIParsers(commands []*model.Command, generatorDefault string) error
 			return fmt.Errorf("command %q: %w", cmd.MainCmdName, err)
 		}
 		cmd.ResolvedCLIParser = resolved
-		if err := resolveSubCommandCLIParsers(cmd.SubCommands, resolved); err != nil {
+		if resolved == "plus-minus" {
+			if err := validatePlusMinusParameters(cmd.MainCmdName, cmd.Parameters); err != nil {
+				return err
+			}
+		}
+		if err := validateOptionalValueParser(cmd.Parameters, resolved, cmd.MainCmdName); err != nil {
+			return err
+		}
+		if err := validateUnmatchedArgvParser(cmd.Parameters, resolved, cmd.MainCmdName); err != nil {
+			return err
+		}
+		if err := resolveSubCommandCLIParsers(cmd.SubCommands, resolved, cmd.Parameters); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func resolveSubCommandCLIParsers(subCommands []*model.SubCommand, inherited string) error {
+func resolveSubCommandCLIParsers(subCommands []*model.SubCommand, inherited string, ancestors []*model.FunctionParameter) error {
 	for _, subCommand := range subCommands {
 		resolved, err := resolveCLIParser(subCommand.CLIParser, inherited)
 		if err != nil {
 			return fmt.Errorf("subcommand %q: %w", subCommand.SubCommandName, err)
 		}
 		subCommand.ResolvedCLIParser = resolved
-		if err := resolveSubCommandCLIParsers(subCommand.SubCommands, resolved); err != nil {
+		if resolved == "plus-minus" {
+			if err := validatePlusMinusParameters(subCommand.ProgName(), subCommand.Parameters, ancestors); err != nil {
+				return err
+			}
+		}
+		if err := validateOptionalValueParser(subCommand.Parameters, resolved, subCommand.SubCommandName); err != nil {
 			return err
+		}
+		if err := validateUnmatchedArgvParser(subCommand.Parameters, resolved, subCommand.SubCommandName); err != nil {
+			return err
+		}
+		currentAncestors := append(append([]*model.FunctionParameter(nil), ancestors...), subCommand.Parameters...)
+		if err := resolveSubCommandCLIParsers(subCommand.SubCommands, resolved, currentAncestors); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateOptionalValueParser(params []*model.FunctionParameter, backend, command string) error {
+	for _, param := range params {
+		if param.OptionalValue && backend != "gnu" {
+			return fmt.Errorf("command %q: optional-value flag %q is unsupported by %s; select gnu", command, param.Name, backend)
+		}
+	}
+	return nil
+}
+
+func validateUnmatchedArgvParser(params []*model.FunctionParameter, backend, command string) error {
+	for _, param := range params {
+		if param.IsUnmatchedArgv && backend != "plus-minus" {
+			return fmt.Errorf("command %q: (unmatched) argv filter is only supported with CLI-Parser: plus-minus, not %s", command, backend)
 		}
 	}
 	return nil
@@ -460,12 +597,6 @@ func resolveSubCommandCLIParsers(subCommands []*model.SubCommand, inherited stri
 
 // GenerateWithFS generates code using provided FS and Writer. Optional variadic args ops can provide custom dependencies such as readFS (fs.FS).
 func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string, parserName string, options *parsers.ParseOptions, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, provVersion string, provCommit string, provDate string, ops ...any) error {
-
-	if clean {
-		if err := CleanGeneratedFiles(dir, manDir); err != nil {
-			return fmt.Errorf("failed to clean generated files: %w", err)
-		}
-	}
 
 	hasFS := false
 
@@ -492,6 +623,20 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 	if err != nil {
 		return err
 	}
+	generateOptions := extractGenerateOptions(ops)
+	if len(generateOptions.CommandDeclarations) != 0 {
+		var copied parsers.ParseOptions
+		if options != nil {
+			copied = *options
+		} else {
+			copied.Recursive = true
+		}
+		copied.CommandDeclarations = append(append([]parsers.CommandDeclaration(nil), copied.CommandDeclarations...), generateOptions.CommandDeclarations...)
+		options = &copied
+	}
+	if parserName != "commentv1" && options != nil && len(options.CommandDeclarations) != 0 {
+		return fmt.Errorf("command metadata requires parser commentv1, got %q", parserName)
+	}
 
 	// inputFS is already rooted at the source directory, so we parse from "."
 	dataModel, err := p.Parse(inputFS, ".", options)
@@ -502,15 +647,16 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		return fmt.Errorf("no commands found in %s", dir)
 	}
 
-	generateOptions := extractGenerateOptions(ops)
 	if err := generateOptions.validate(); err != nil {
 		return err
 	}
+
 	if err := resolveCLIParsers(dataModel.Commands, generateOptions.CLIParser); err != nil {
 		return err
 	}
 	for _, cmd := range dataModel.Commands {
 		cmd.SuppressGoGenerate = generateOptions.SuppressGoGenerate
+		cmd.RegenerationCommand = generateOptions.RegenerationCommand
 	}
 
 	if err := dataModel.Validate(); err != nil {
@@ -535,6 +681,9 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 				return err
 			}
 		}
+		if err := generateFile(collector, cmdOutDir, "process.go", "process.go.gotmpl", cmd, true); err != nil {
+			return err
+		}
 		if err := generateFile(collector, cmdOutDir, "root.go", "root.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
@@ -544,7 +693,12 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		if err := generateFile(collector, cmdOutDir, "flag_helpers.go", "flag_helpers.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
-		if err := generateFile(collector, filepath.Join(dir, "cmd"), "agents.md", "agents.md.gotmpl", cmd, false); err != nil {
+		if commandUsesPlusMinus(cmd) {
+			if err := generateFile(collector, cmdOutDir, "plus_minus.go", "plus_minus.go.gotmpl", cmd, true); err != nil {
+				return err
+			}
+		}
+		if err := generateFile(collector, filepath.Join(dir, "cmd"), "AGENTS.md", "agents.md.gotmpl", cmd, false); err != nil {
 			return err
 		}
 		if err := generateFile(collector, cmdOutDir, "root_test.go", "root_test.go.gotmpl", cmd, true); err != nil {
@@ -555,6 +709,8 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 			return err
 		}
 		rootUsage := &model.SubCommand{
+			Metadata:               cmd.Metadata,
+			ManSections:            cmd.ManSections,
 			Command:                cmd,
 			SubCommands:            cmd.SubCommands,
 			SubCommandDescription:  cmd.Description,
@@ -567,9 +723,15 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 			SubCommandPackageName:  cmd.CommandPackageName,
 			SubCommandStructName:   "RootCmd",
 			SubCommandName:         "",
+			ResolvedCLIParser:      cmd.ResolvedCLIParser,
 		}
 		if err := generateFile(collector, cmdTemplatesDir, rootUsage.UsageFileName, "usage.txt.gotmpl", rootUsage, false); err != nil {
 			return err
+		}
+		if manDir != "" {
+			if err := generateFile(collector, manDir, sanitizeManFileName(cmd.MainCmdName, ""), "man.gotmpl", rootUsage, false); err != nil {
+				return err
+			}
 		}
 		for _, subCmd := range cmd.SubCommands {
 			if err := generateSubCommandFiles(collector, cmdOutDir, cmdTemplatesDir, manDir, subCmd); err != nil {
@@ -578,11 +740,62 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		}
 	}
 
-	if err := collector.Verify(writer, force); err != nil {
+	if err := planLegacyAgentsMigration(writer, collector, filepath.Join(dir, "cmd", "AGENTS.md"), filepath.Join(dir, "cmd", "agents.md")); err != nil {
 		return err
 	}
 
+	if err := collector.Verify(writer, force); err != nil {
+		return err
+	}
+	// Validate and render the entire request before removing owned old output.
+	if clean {
+		if err := CleanGeneratedFiles(dir, manDir); err != nil {
+			return fmt.Errorf("failed to clean generated files: %w", err)
+		}
+	}
+
 	return collector.Commit(writer)
+}
+
+const generatedAgentGuidanceHeader = "<!-- Code generated by github.com/arran4/go-subcommand/cmd/gosubc. DO NOT EDIT. -->"
+
+func planLegacyAgentsMigration(writer FileWriter, collector *CollectingFileWriter, canonicalPath, legacyPath string) error {
+	content, err := writer.ReadFile(legacyPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect legacy agent guidance %s: %w", legacyPath, err)
+	}
+	if !isOwnedGeneratedAgentGuidance(content) {
+		return fmt.Errorf("legacy agent guidance %s is not generated by gosubc; rename or remove it before generating AGENTS.md", legacyPath)
+	}
+	if _, ok := writer.(FileRemover); !ok {
+		return fmt.Errorf("cannot remove obsolete generated file %s: supplied FileWriter does not implement FileRemover", legacyPath)
+	}
+	if strings.EqualFold(canonicalPath, legacyPath) {
+		identity, ok := writer.(FileIdentity)
+		if !ok {
+			return fmt.Errorf("cannot safely migrate legacy agent guidance %s: supplied FileWriter does not implement FileIdentity for a case-only rename", legacyPath)
+		}
+		same, err := identity.SameFile(canonicalPath, legacyPath)
+		if err != nil {
+			return fmt.Errorf("identify legacy agent guidance %s: %w", legacyPath, err)
+		}
+		if same {
+			if _, ok := writer.(FileRenamer); !ok {
+				return fmt.Errorf("cannot safely migrate legacy agent guidance %s: supplied FileWriter does not implement FileRenamer for a case-only rename", legacyPath)
+			}
+			collector.Renames[legacyPath] = canonicalPath
+			return nil
+		}
+	}
+	collector.Deletes[legacyPath] = true
+	return nil
+}
+
+func isOwnedGeneratedAgentGuidance(content []byte) bool {
+	return bytes.HasPrefix(content, []byte(generatedAgentGuidanceHeader+"\n")) || bytes.Equal(content, []byte(generatedAgentGuidanceHeader))
 }
 
 func isGenerated(content []byte) bool {
@@ -662,8 +875,12 @@ func subCommandFileBaseName(subCmd *model.SubCommand) string {
 	fileName := strings.ReplaceAll(parsers.ToKebabCase(subCmd.SubCommandStructName), "-", "_")
 	if !subCmd.IsAppRoot() {
 		switch fileName {
-		case "root", "main", "flag_helpers", "errors":
+		case "root", "main", "process", "flag_helpers", "errors":
 			return fileName + "2"
+		case "plus_minus":
+			if subCmd.Command != nil && commandUsesPlusMinus(subCmd.Command) {
+				return fileName + "2"
+			}
 		}
 	}
 	return fileName
@@ -732,12 +949,14 @@ func escapeUsageText(s string) string {
 
 func ParseTemplates(fsys fs.FS) (*template.Template, error) {
 	tmpl := template.New("").Funcs(template.FuncMap{
-		"lower":           strings.ToLower,
-		"title":           func(s string) string { return cases.Title(language.Und, cases.NoLower).String(s) },
-		"upper":           strings.ToUpper,
-		"replace":         strings.ReplaceAll,
-		"escapeUsageText": escapeUsageText,
-		"add":             func(a, b int) int { return a + b },
+		"plusMinusNames":      plusMinusParameterNames,
+		"plusMinusAllOptions": plusMinusAllParameters,
+		"lower":               strings.ToLower,
+		"title":               func(s string) string { return cases.Title(language.Und, cases.NoLower).String(s) },
+		"upper":               strings.ToUpper,
+		"replace":             strings.ReplaceAll,
+		"escapeUsageText":     escapeUsageText,
+		"add":                 func(a, b int) int { return a + b },
 		"until": func(n int) []int {
 			res := make([]int, n)
 			for i := 0; i < n; i++ {
@@ -755,6 +974,7 @@ func ParseTemplates(fsys fs.FS) (*template.Template, error) {
 		"paramImportsExcept": parameterImportsExcept,
 		"commandImports":     commandImports,
 		"subCommandImports":  subCommandImports,
+		"orderedGenerators":  model.OrderedGenerators,
 		"minGoVersion": func(min, current string) bool {
 			return semver.Compare("v"+current, "v"+min) >= 0
 		},
@@ -811,6 +1031,7 @@ func ParseTemplates(fsys fs.FS) (*template.Template, error) {
 type templateImport struct {
 	Alias string
 	Path  string
+	Fixed bool
 }
 
 type fileImports struct {
@@ -845,12 +1066,23 @@ func parameterImportsExcept(params []*model.FunctionParameter, excludedPath stri
 		if p.TypeImportPath != "" {
 			alias := ""
 			if !p.IsReader() && !p.IsWriter() {
-				qualifier := strings.SplitN(p.BaseType(), ".", 2)[0]
-				if qualifier != path.Base(p.TypeImportPath) {
-					alias = qualifier
+				if p.IsLazyCallableType() || strings.ContainsAny(p.Type, "(){} ") {
+					alias = p.TypePackageName
+				} else if dot := strings.IndexByte(p.BaseType(), '.'); dot >= 0 {
+					qualifier := p.BaseType()[:dot]
+					if qualifier != path.Base(p.TypeImportPath) {
+						alias = qualifier
+					}
+				} else if p.TypePackageName != "" && p.TypePackageName != path.Base(p.TypeImportPath) {
+					alias = p.TypePackageName
 				}
 			}
 			add(&model.FuncRef{ImportPath: p.TypeImportPath, CommandPackageName: alias})
+		}
+		if !p.IsReader() && !p.IsWriter() {
+			for _, tr := range p.TypeImports {
+				add(&model.FuncRef{ImportPath: tr.ImportPath, CommandPackageName: tr.PackageName})
+			}
 		}
 		if p.Parser.Type == model.ParserTypeCustom {
 			add(p.Parser.Func)
@@ -893,12 +1125,6 @@ func parameterImportsExcept(params []*model.FunctionParameter, excludedPath stri
 		if p.DefaultExpr != nil {
 			add(p.DefaultExpr)
 		}
-		if p.IsWriter() || p.IsReader() {
-			if !seen["os"] {
-				seen["os"] = true
-				imports = append(imports, templateImport{Path: "os"})
-			}
-		}
 	}
 	return imports
 }
@@ -914,6 +1140,13 @@ func deduplicateAndSortImports(imports []templateImport) fileImports {
 			continue
 		}
 		previous, ok := seen[imp.Path]
+		if imp.Fixed {
+			seen[imp.Path] = imp
+			continue
+		}
+		if previous.Fixed {
+			continue
+		}
 		if !ok || (previous.Alias == "" && imp.Alias != "") || (previous.Alias != "" && imp.Alias != "" && imp.Alias < previous.Alias) {
 			seen[imp.Path] = imp
 		}
@@ -924,8 +1157,8 @@ func deduplicateAndSortImports(imports []templateImport) fileImports {
 		paths = append(paths, importPath)
 	}
 	sort.Slice(paths, func(i, j int) bool {
-		leftFixed := isGeneratedImport(paths[i])
-		rightFixed := isGeneratedImport(paths[j])
+		leftFixed := seen[paths[i]].Fixed || isGeneratedImport(paths[i])
+		rightFixed := seen[paths[j]].Fixed || isGeneratedImport(paths[j])
 		if leftFixed != rightFixed {
 			return leftFixed
 		}
@@ -941,7 +1174,7 @@ func deduplicateAndSortImports(imports []templateImport) fileImports {
 			preferred = path.Base(importPath)
 		}
 		identifier := ""
-		if isGeneratedImport(importPath) {
+		if imp.Fixed || isGeneratedImport(importPath) {
 			identifier = path.Base(importPath)
 		} else {
 			identifier = uniqueImportIdentifier(preferred, used)
@@ -1028,17 +1261,89 @@ func sanitizeImportIdentifier(identifier string) string {
 	return result
 }
 
+func addFuncRefImport(imports *[]templateImport, ref *model.FuncRef, excludedPath string) {
+	if ref == nil || ref.ImportPath == "" || ref.ImportPath == excludedPath {
+		return
+	}
+	alias := ""
+	if ref.CommandPackageName != "" && ref.CommandPackageName != path.Base(ref.ImportPath) {
+		alias = ref.CommandPackageName
+	}
+	*imports = append(*imports, templateImport{Alias: alias, Path: ref.ImportPath})
+}
+
+func addTypeImportRefs(imports *[]templateImport, typeImpPath, typePkgName string, typeImports []model.TypeImportRef, excludedPath string) {
+	if typeImpPath != "" && typeImpPath != excludedPath {
+		alias := ""
+		if typePkgName != "" && typePkgName != path.Base(typeImpPath) {
+			alias = typePkgName
+		}
+		*imports = append(*imports, templateImport{Alias: alias, Path: typeImpPath})
+	}
+	for _, tr := range typeImports {
+		if tr.ImportPath == "" || tr.ImportPath == excludedPath {
+			continue
+		}
+		alias := ""
+		if tr.PackageName != "" && tr.PackageName != path.Base(tr.ImportPath) {
+			alias = tr.PackageName
+		}
+		*imports = append(*imports, templateImport{Alias: alias, Path: tr.ImportPath})
+	}
+}
+
+func addExecutionStepImports(imports *[]templateImport, steps []*model.ExecutionStep, excludedPath string) {
+	for _, step := range steps {
+		if step.Kind == model.ExecutionStepGuard {
+			addFuncRefImport(imports, step.Func, excludedPath)
+		}
+		for _, in := range step.Inputs {
+			if in.Kind == model.DependencyInputProvider && in.LazyCallable && !in.LazyReturnsErr && in.Provider != nil {
+				addTypeImportRefs(imports, in.Provider.TypeImportPath, in.Provider.TypePackageName, in.Provider.TypeImports, excludedPath)
+			}
+		}
+	}
+}
+
+func addSharedProviderImports(imports *[]templateImport, sps []*model.SharedProviderConfig, excludedPath string) {
+	for _, sp := range sps {
+		addFuncRefImport(imports, sp.Func, excludedPath)
+		addTypeImportRefs(imports, sp.TypeImportPath, sp.TypePackageName, sp.TypeImports, excludedPath)
+		for _, in := range sp.ResolvedInputs {
+			if in.Kind == model.DependencyInputProvider && in.LazyCallable && !in.LazyReturnsErr && in.Provider != nil {
+				addTypeImportRefs(imports, in.Provider.TypeImportPath, in.Provider.TypePackageName, in.Provider.TypeImports, excludedPath)
+			}
+		}
+	}
+}
+
 func subCommandImports(cmd *model.SubCommand, excludedPath string) fileImports {
 	imports := parameterImportsExcept(cmd.Parameters, excludedPath)
-	imports = append(imports, templateImport{Path: "flag"}, templateImport{Path: "fmt"}, templateImport{Path: "os"})
+	imports = append(imports, templateImport{Path: "flag"}, templateImport{Path: "fmt"})
+	imports = append(imports, templateImport{Path: cmd.PackagePath + "/cmd", Fixed: true})
 
 	if cmd.SubCommandFunctionName != "" && cmd.ReturnsError {
-		imports = append(imports, templateImport{Path: "errors"})
-		imports = append(imports, templateImport{Path: cmd.PackagePath + "/cmd"})
+		imports = append(imports, templateImport{Path: "errors"}, templateImport{Path: "os"})
 	}
 
+	if len(cmd.SharedProviders) > 0 {
+		imports = append(imports, templateImport{Path: "sync"}, templateImport{Path: "io"})
+	}
+
+	if cmd.SubCommandFunctionName != "" {
+		addExecutionStepImports(&imports, cmd.EffectiveExecutionSteps(), excludedPath)
+	}
+
+	addSharedProviderImports(&imports, cmd.SharedProviders, excludedPath)
+
 	for _, p := range cmd.Parameters {
-		if p.Type == "time.Duration" || p.Type == "[]time.Duration" || p.Type == "*time.Duration" || p.Type == "[]*time.Duration" {
+		if p.SharedProvider != nil && p.IsCallableInfallible {
+			addTypeImportRefs(&imports, p.SharedProvider.TypeImportPath, p.SharedProvider.TypePackageName, p.SharedProvider.TypeImports, excludedPath)
+		}
+		if p.HasGenerator() && !p.IsFlagPresence() && p.SharedProvider == nil {
+			imports = append(imports, templateImport{Path: "io"})
+		}
+		if p.IsDuration() {
 			imports = append(imports, templateImport{Path: "time"})
 		}
 
@@ -1053,21 +1358,34 @@ func subCommandImports(cmd *model.SubCommand, excludedPath string) fileImports {
 	if cmd.ImportPath != "" && cmd.CallPackage() != "" && cmd.CallPackage() != "main" && cmd.ImportPath != excludedPath {
 		imports = append(imports, templateImport{Alias: cmd.ImportAlias(), Path: cmd.ImportPath})
 	}
-	imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, cmd.Parameters)...)
+	if cmd.ResolvedCLIParser == "plus-minus" {
+		imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, plusMinusAllParameters(cmd))...)
+	} else {
+		imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, cmd.Parameters)...)
+	}
 	return deduplicateAndSortImports(imports)
 }
 
 func commandImports(cmd *model.Command, excludedPath string) fileImports {
 	imports := parameterImportsExcept(cmd.Parameters, excludedPath)
 	imports = append(imports, templateImport{Path: "flag"}, templateImport{Path: "fmt"}, templateImport{Path: "io"}, templateImport{Path: "os"}, templateImport{Path: "sync"})
+	imports = append(imports, templateImport{Path: cmd.PackagePath + "/cmd", Fixed: true})
 
 	if cmd.FunctionName != "" && cmd.ReturnsError {
 		imports = append(imports, templateImport{Path: "errors"})
-		imports = append(imports, templateImport{Path: cmd.PackagePath + "/cmd"})
 	}
 
+	if cmd.FunctionName != "" {
+		addExecutionStepImports(&imports, cmd.EffectiveExecutionSteps(), excludedPath)
+	}
+
+	addSharedProviderImports(&imports, cmd.SharedProviders, excludedPath)
+
 	for _, p := range cmd.Parameters {
-		if p.Type == "time.Duration" || p.Type == "[]time.Duration" || p.Type == "*time.Duration" || p.Type == "[]*time.Duration" {
+		if p.SharedProvider != nil && p.IsCallableInfallible {
+			addTypeImportRefs(&imports, p.SharedProvider.TypeImportPath, p.SharedProvider.TypePackageName, p.SharedProvider.TypeImports, excludedPath)
+		}
+		if p.IsDuration() {
 			imports = append(imports, templateImport{Path: "time"})
 		}
 
@@ -1082,14 +1400,29 @@ func commandImports(cmd *model.Command, excludedPath string) fileImports {
 	if cmd.ImportPath != "" && cmd.CallPackage() != "" && cmd.CallPackage() != "main" && cmd.ImportPath != excludedPath {
 		imports = append(imports, templateImport{Alias: cmd.ImportAlias(), Path: cmd.ImportPath})
 	}
-	imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, cmd.Parameters)...)
+	if cmd.ResolvedCLIParser == "plus-minus" {
+		imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, plusMinusAllParameters(cmd))...)
+	} else {
+		imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, cmd.Parameters)...)
+	}
 	return deduplicateAndSortImports(imports)
 }
 
 func runtimeParserImports(parser string, params []*model.FunctionParameter) []templateImport {
+	if parser == "plus-minus" {
+		if plusMinusConversionNeedsStrconv(params) {
+			return []templateImport{{Path: "strconv"}}
+		}
+		return nil
+	}
 	imports := []templateImport{}
 
 	needsStrconv := false
+	for _, param := range params {
+		if param.IsPositional && !param.HasGenerator() && !param.Inherited && !param.HasCustomParser() && strings.Contains(param.ParserCall("arg"), "strconv.") {
+			needsStrconv = true
+		}
+	}
 
 	if parser == "gnu" || parser == "" {
 		imports = append(imports, templateImport{Path: "strings"})
@@ -1127,6 +1460,17 @@ func runtimeParserImports(parser string, params []*model.FunctionParameter) []te
 					call := param.ParserCall("value")
 					if strings.Contains(call, "strconv.") {
 						needsStrconv = true
+					}
+				}
+
+				if param.OptionalValue {
+					if param.IsBool() {
+						needsStrconv = true
+					} else if !param.IsString() {
+						call := param.ParserCall("value")
+						if strings.Contains(call, "strconv.") {
+							needsStrconv = true
+						}
 					}
 				}
 			}
@@ -1243,21 +1587,82 @@ func getGoVersion(fsys fs.FS) string {
 // paths; only transient Go spelling is changed while one Go template is being
 // rendered.  This keeps type identity distinct from emitted identifiers and
 // avoids teaching every template a parallel alias lookup API.
+func rewriteTypeExprQualifiers(typeStr string, typeImports []model.TypeImportRef, fallbackImpPath, fallbackPkgName string, identifiers map[string]string) string {
+	if typeStr == "" {
+		return typeStr
+	}
+	replacements := make(map[string]string)
+	for _, tr := range typeImports {
+		if tr.ImportPath == "" || tr.PackageName == "" {
+			continue
+		}
+		if id, ok := identifiers[tr.ImportPath]; ok && tr.PackageName != id {
+			replacements[tr.PackageName] = id
+		}
+	}
+	if len(replacements) == 0 && fallbackImpPath != "" && fallbackPkgName != "" {
+		if id, ok := identifiers[fallbackImpPath]; ok && fallbackPkgName != id {
+			replacements[fallbackPkgName] = id
+		}
+	}
+	if len(replacements) == 0 {
+		return typeStr
+	}
+	expr, err := parser.ParseExpr(typeStr)
+	if err != nil {
+		return typeStr
+	}
+	changed := false
+	ast.Inspect(expr, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		ident, ok := sel.X.(*ast.Ident)
+		if !ok {
+			return true
+		}
+		if target, hit := replacements[ident.Name]; hit {
+			ident.Name = target
+			changed = true
+		}
+		return true
+	})
+	if !changed {
+		return typeStr
+	}
+	var buf bytes.Buffer
+	if err := format.Node(&buf, token.NewFileSet(), expr); err != nil {
+		return typeStr
+	}
+	return buf.String()
+}
+
 func prepareGeneratedIdentifiers(data interface{}, templateName string) func() {
 	if templateName != "root.go.gotmpl" && templateName != "cmd.go.gotmpl" {
 		return func() {}
 	}
 
 	var params []*model.FunctionParameter
+	var sharedProviders []*model.SharedProviderConfig
+	var steps []*model.ExecutionStep
 	var imports fileImports
 	var commandRef *model.FuncRef
 	switch value := data.(type) {
 	case *model.Command:
 		params = value.Parameters
+		sharedProviders = value.SharedProviders
+		if value.FunctionName != "" {
+			steps = value.EffectiveExecutionSteps()
+		}
 		imports = commandImports(value, value.ImportPath)
 		commandRef = &model.FuncRef{ImportPath: value.ImportPath, CommandPackageName: value.CommandPackageName}
 	case *model.SubCommand:
 		params = value.Parameters
+		sharedProviders = value.SharedProviders
+		if value.SubCommandFunctionName != "" {
+			steps = value.EffectiveExecutionSteps()
+		}
 		imports = subCommandImports(value, value.ImportPath)
 		commandRef = &model.FuncRef{ImportPath: value.ImportPath, CommandPackageName: value.SubCommandPackageName}
 	default:
@@ -1278,15 +1683,48 @@ func prepareGeneratedIdentifiers(data interface{}, templateName string) func() {
 		ref.CommandPackageName = identifier
 		restores = append(restores, func() { ref.CommandPackageName = previous })
 	}
+	rewriteSP := func(sp *model.SharedProviderConfig) {
+		if sp == nil {
+			return
+		}
+		rewriteRef(sp.Func)
+		if sp.Type != "" && (len(sp.TypeImports) > 0 || sp.TypeImportPath != "") {
+			rewritten := rewriteTypeExprQualifiers(sp.Type, sp.TypeImports, sp.TypeImportPath, sp.TypePackageName, identifiers)
+			if rewritten != sp.Type {
+				previous := sp.Type
+				sp.Type = rewritten
+				restores = append(restores, func() { sp.Type = previous })
+			}
+		}
+		if sp.TypeImportPath != "" {
+			if identifier, ok := identifiers[sp.TypeImportPath]; ok && sp.TypePackageName != identifier {
+				previous := sp.TypePackageName
+				sp.TypePackageName = identifier
+				restores = append(restores, func() { sp.TypePackageName = previous })
+			}
+		}
+	}
 
 	for _, parameter := range params {
-		if parameter.TypeImportPath != "" && parameter.TypeName != "" {
+		if parameter.IsLazyCallableType() || strings.ContainsAny(parameter.Type, "(){} ") || len(parameter.TypeImports) > 1 {
+			rewritten := rewriteTypeExprQualifiers(parameter.Type, parameter.TypeImports, parameter.TypeImportPath, parameter.TypePackageName, identifiers)
+			if rewritten != parameter.Type {
+				previous := parameter.Type
+				parameter.Type = rewritten
+				restores = append(restores, func() { parameter.Type = previous })
+			}
+		} else if parameter.TypeImportPath != "" && parameter.TypeName != "" {
 			if identifier, ok := identifiers[parameter.TypeImportPath]; ok {
 				base := parameter.BaseType()
 				if dot := strings.IndexByte(base, '.'); dot >= 0 {
 					previous := parameter.Type
 					prefix := strings.TrimSuffix(parameter.Type, base)
 					parameter.Type = prefix + identifier + base[dot:]
+					restores = append(restores, func() { parameter.Type = previous })
+				} else {
+					previous := parameter.Type
+					prefix := strings.TrimSuffix(parameter.Type, base)
+					parameter.Type = prefix + identifier + "." + base
 					restores = append(restores, func() { parameter.Type = previous })
 				}
 			}
@@ -1302,6 +1740,30 @@ func prepareGeneratedIdentifiers(data interface{}, templateName string) func() {
 		}
 		rewriteRef(parameter.Parser.Func)
 		rewriteRef(parameter.Generator.Func)
+		rewriteRef(parameter.PlusBare.Func)
+		rewriteRef(parameter.PlusValue.Func)
+		if parameter.SharedProvider != nil && parameter.IsCallableInfallible {
+			rewriteSP(parameter.SharedProvider)
+		}
+	}
+
+	for _, sp := range sharedProviders {
+		rewriteSP(sp)
+		for _, in := range sp.ResolvedInputs {
+			if in.Kind == model.DependencyInputProvider && in.LazyCallable && !in.LazyReturnsErr && in.Provider != nil {
+				rewriteSP(in.Provider)
+			}
+		}
+	}
+	for _, step := range steps {
+		if step.Kind == model.ExecutionStepGuard {
+			rewriteRef(step.Func)
+		}
+		for _, in := range step.Inputs {
+			if in.Kind == model.DependencyInputProvider && in.LazyCallable && !in.LazyReturnsErr && in.Provider != nil {
+				rewriteSP(in.Provider)
+			}
+		}
 	}
 
 	if commandRef.ImportPath != "" {
@@ -1387,7 +1849,111 @@ func GenerateCLI(dir string, manDir string, parserName string, cliParser string,
 	return generateCLIWithOptions(dir, manDir, parserName, paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, GenerateOptions{CLIParser: cliParser})
 }
 
-// GenerateCLICommand is a subcommand `gosubc generate` generates the subcommand code
+// GenerateCLICommand generates code using the compatible command API.
+func GenerateCLICommand(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, provVersion string, provCommit string, provDate string) error {
+	return generateCLIWithOptions(dir, manDir, parserName, paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, GenerateOptions{
+		CLIParser:          cliParser,
+		SuppressGoGenerate: !emitGoGenerate,
+	})
+}
+
+// GenerateCLICommandWithGuidance is the backwards-compatible explicit guidance entry point.
+// Aliases: gen
+//
+// This command supports customizing templates via the --replace-template flag.
+// You can provide multiple replacements in the following formats:
+//
+//	--replace-template <alias>=<file>    Replace a specific template by its alias (e.g., usage=myusage.gotmpl)
+//	--replace-template <folder>          Overlay a folder containing templates onto the default templates
+//	--replace-template <txtar>           Overlay a txtar archive containing templates
+//
+// Available aliases for individual file replacement include 'usage' (for usage.txt.gotmpl), 'man' (for man.gotmpl), etc.
+// Flags:
+//
+//	dir:		--dir		(default: ".")		Project root directory containing go.mod
+//	manDir:		--man-dir	(default: "")		Directory to generate man pages in optional
+//	parserName:	--parser-name	(default: "commentv1")	Name of the parser to use
+//	cliParser:	--cli-parser	(default: "gnu")	Name of the runtime CLI parser backend to use
+//	paths:		--path		(default: nil)		Paths to search for subcommands (relative to dir)
+//	recursive:	--recursive	(default: true)		Search recursively
+//	force:		--force		(default: false)	Force overwrite of files not generated by gosubc
+//	clean:		--clean		(default: false)	Clean/remove generated files before generating
+//	replaceTemplates:	--replace-template			Replace templates. Formats: <alias>=<file>, <folder>, <txtar>.
+//	projectProvenance: --project-provenance, --project (default: true) Include target Git metadata in provenance
+//	timestamp:         --timestamp (default: true) Include timestamp in provenance
+//	emitGoGenerate:    --emit-go-generate (default: true) Emit nested //go:generate directive in generated main.go
+//	regenerationCommand: --regenerate-command (default: "") Project pinned regeneration command for generated AGENTS.md
+//	provVersion:       --prov-version    (default: "") Overwrite provenance version
+//	provCommit:        --prov-commit     (default: "") Overwrite provenance commit
+//	provDate:          --prov-date       (default: "") Overwrite provenance date
+func GenerateCLICommandWithGuidance(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string) error {
+	return generateCLIWithOptions(dir, manDir, parserName, paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, GenerateOptions{
+		CLIParser:           cliParser,
+		SuppressGoGenerate:  !emitGoGenerate,
+		RegenerationCommand: regenerationCommand,
+	})
+}
+
+// GenerateCLIOptions specifies configuration and explicit flag overrides for code generation.
+type GenerateCLIOptions struct {
+	Dir                 string
+	ManDir              string
+	ParserName          string
+	CLIParser           string
+	Paths               []string
+	Recursive           bool
+	Force               bool
+	Clean               bool
+	ReplaceTemplates    []string
+	ProjectProvenance   bool
+	Timestamp           bool
+	EmitGoGenerate      bool
+	ProvVersion         string
+	ProvCommit          string
+	ProvDate            string
+	ConfigPath          string
+	RegenerationCommand string
+	ExplicitFlags       map[string]bool
+}
+
+// GenerateCLIConfiguredWithOptions performs code generation with typed options and explicit flag overrides.
+// It never reads ambient process arguments (os.Args).
+func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
+	var declarations []parsers.CommandDeclaration
+	values := generateCLIValues{
+		dir:               opts.Dir,
+		manDir:            opts.ManDir,
+		parserName:        opts.ParserName,
+		cliParser:         opts.CLIParser,
+		paths:             opts.Paths,
+		recursive:         opts.Recursive,
+		force:             opts.Force,
+		clean:             opts.Clean,
+		replaceTemplates:  opts.ReplaceTemplates,
+		projectProvenance: opts.ProjectProvenance,
+		timestamp:         opts.Timestamp,
+		emitGoGenerate:    opts.EmitGoGenerate,
+		provVersion:       opts.ProvVersion,
+		provCommit:        opts.ProvCommit,
+		provDate:          opts.ProvDate,
+	}
+	if opts.ConfigPath != "" {
+		config, err := LoadGenerateConfig(opts.ConfigPath)
+		if err != nil {
+			return err
+		}
+		values.applyConfig(config, opts.ExplicitFlags)
+		declarations = config.CommandDeclarations
+	}
+	return generateCLIWithOptions(values.dir, values.manDir, values.parserName, values.paths, values.recursive, values.force, values.clean, values.replaceTemplates, values.projectProvenance, values.timestamp, values.provVersion, values.provCommit, values.provDate, GenerateOptions{
+		CommandDeclarations: declarations,
+		CLIParser:           values.cliParser,
+		SuppressGoGenerate:  !values.emitGoGenerate,
+		RegenerationCommand: opts.RegenerationCommand,
+	})
+}
+
+// GenerateCLIConfiguredAction is a subcommand `gosubc generate` generates the subcommand code
 // Aliases: gen
 //
 // This command supports customizing templates via the --replace-template flag.
@@ -1415,11 +1981,37 @@ func GenerateCLI(dir string, manDir string, parserName string, cliParser string,
 //	provVersion:       --prov-version    (default: "") Overwrite provenance version
 //	provCommit:        --prov-commit     (default: "") Overwrite provenance commit
 //	provDate:          --prov-date       (default: "") Overwrite provenance date
-func GenerateCLICommand(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, provVersion string, provCommit string, provDate string) error {
-	return generateCLIWithOptions(dir, manDir, parserName, paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, GenerateOptions{
-		CLIParser:          cliParser,
-		SuppressGoGenerate: !emitGoGenerate,
+//	regenerationCommand: --regenerate-command (default: "") Project pinned regeneration command for generated AGENTS.md
+//	configPath:        --config (default: "") Optional generation configuration file.
+//	explicit:          (flag presence) Explicitly supplied parameters, keyed by Go parameter name.
+func GenerateCLIConfiguredAction(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string, configPath string, explicit map[string]bool) error {
+	return GenerateCLIConfiguredWithOptions(GenerateCLIOptions{
+		Dir:                 dir,
+		ManDir:              manDir,
+		ParserName:          parserName,
+		CLIParser:           cliParser,
+		Paths:               paths,
+		Recursive:           recursive,
+		Force:               force,
+		Clean:               clean,
+		ReplaceTemplates:    replaceTemplates,
+		ProjectProvenance:   projectProvenance,
+		Timestamp:           timestamp,
+		EmitGoGenerate:      emitGoGenerate,
+		RegenerationCommand: regenerationCommand,
+		ProvVersion:         provVersion,
+		ProvCommit:          provCommit,
+		ProvDate:            provDate,
+		ConfigPath:          configPath,
+		ExplicitFlags:       explicit,
 	})
+}
+
+// GenerateCLIConfiguredCommand generates with configuration overriding the supplied
+// fallback values. It never reads process arguments. To explicitly override file
+// settings, use GenerateCLIConfiguredWithOptions and its ExplicitFlags field.
+func GenerateCLIConfiguredCommand(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, provVersion string, provCommit string, provDate string, configPath string) error {
+	return GenerateCLIConfiguredAction(dir, manDir, parserName, cliParser, paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, emitGoGenerate, "", provVersion, provCommit, provDate, configPath, nil)
 }
 
 func generateCLIWithOptions(dir string, manDir string, parserName string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, provVersion string, provCommit string, provDate string, options GenerateOptions) error {

@@ -5,9 +5,10 @@ package main
 import (
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
+
+	"github.com/arran4/go-subcommand/cmd"
 )
 
 var _ Cmd = (*Skill)(nil)
@@ -25,16 +26,22 @@ type UsageDataSkill struct {
 }
 
 func (c *Skill) Usage() {
-	err := executeUsage(os.Stderr, "skill_usage.txt", UsageDataSkill{c, false})
+	err := executeUsage(c.outputStderr(), "skill_usage.txt", UsageDataSkill{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
+func (c *Skill) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Skill) commandPath() string { return "gosubc skill" }
+
 func (c *Skill) UsageRecursive() {
-	err := executeUsage(os.Stderr, "skill_usage.txt", UsageDataSkill{c, true})
+	err := executeUsage(c.outputStderr(), "skill_usage.txt", UsageDataSkill{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
@@ -66,7 +73,7 @@ func (c *Skill) Execute(args []string) (err error) {
 			_ = hasValue
 			switch name {
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -79,12 +86,25 @@ func (c *Skill) Execute(args []string) (err error) {
 				}
 				found := false
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {
 			remainingArgs = append(remainingArgs, args[i:]...)
 			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
 		}
 	}
 
@@ -94,9 +114,14 @@ func (c *Skill) Execute(args []string) (err error) {
 		}
 	}
 
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+
 	c.Usage()
 	if len(remainingArgs) > 0 {
-		return fmt.Errorf("unknown command: %s", remainingArgs[0])
+		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
 	}
 
 	return nil
@@ -109,6 +134,7 @@ func (c *RootCmd) NewSkill() *Skill {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
 	{
@@ -164,7 +190,7 @@ func (c *RootCmd) NewSkill() *Skill {
 						return sub().Execute(nextArgs)
 					}
 					v.Usage()
-					return fmt.Errorf("unknown command: %s", target[0])
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
 				}
 				if deep {
 					v.UsageRecursive()
@@ -199,7 +225,7 @@ func (c *RootCmd) NewSkill() *Skill {
 						return sub().Execute(nextArgs)
 					}
 					v.Usage()
-					return fmt.Errorf("unknown command: %s", target[0])
+					return v.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
 				}
 				if deep {
 					v.UsageRecursive()

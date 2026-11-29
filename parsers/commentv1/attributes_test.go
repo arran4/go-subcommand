@@ -70,6 +70,16 @@ func TestExtractParamAttributes(t *testing.T) {
 	}
 }
 
+func TestParseGeneratorInputs(t *testing.T) {
+	got := parseParamDetails("(generator: Build(prefix, config))")
+	if got.Generator.Func == nil || got.Generator.Func.FunctionName != "Build" {
+		t.Fatalf("generator function = %#v", got.Generator.Func)
+	}
+	if !reflect.DeepEqual(got.Generator.Inputs, []string{"prefix", "config"}) {
+		t.Fatalf("generator inputs = %#v", got.Generator.Inputs)
+	}
+}
+
 func TestParseAttributes(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -81,6 +91,13 @@ func TestParseAttributes(t *testing.T) {
 			attrs: "required",
 			wantParam: ParsedParam{
 				Required: true,
+			},
+		},
+		{
+			name:  "Optional",
+			attrs: "optional",
+			wantParam: ParsedParam{
+				Optional: true,
 			},
 		},
 		{
@@ -168,6 +185,41 @@ func TestParseAttributes(t *testing.T) {
 				Required: true,
 			},
 		},
+		{
+			name:  "Plus Bare Reset",
+			attrs: `plus: reset`,
+			wantParam: ParsedParam{
+				PlusBare: model.PlusOperationConfig{Mode: "reset"},
+			},
+		},
+		{
+			name:  "Plus Bare Zero",
+			attrs: `plus-bare: zero`,
+			wantParam: ParsedParam{
+				PlusBare: model.PlusOperationConfig{Mode: "zero"},
+			},
+		},
+		{
+			name:  "Plus Bare Func",
+			attrs: `plus: ResetCount`,
+			wantParam: ParsedParam{
+				PlusBare: model.PlusOperationConfig{Mode: "func", Func: &model.FuncRef{FunctionName: "ResetCount"}},
+			},
+		},
+		{
+			name:  "Plus Value Set",
+			attrs: `plus-value: set`,
+			wantParam: ParsedParam{
+				PlusValue: model.PlusOperationConfig{Mode: "set"},
+			},
+		},
+		{
+			name:  "Plus Value Func",
+			attrs: `plus-value: AddCount`,
+			wantParam: ParsedParam{
+				PlusValue: model.PlusOperationConfig{Mode: "func", Func: &model.FuncRef{FunctionName: "AddCount"}},
+			},
+		},
 	}
 
 	for _, tt := range tests {
@@ -229,5 +281,38 @@ func TestParseParamDetails_Integration(t *testing.T) {
 				t.Errorf("Description = %q, want %q", got.Description, tt.want.Description)
 			}
 		})
+	}
+}
+
+func TestParseParamDetailsOptionalValue(t *testing.T) {
+	parsed := parseParamDetails("(optional value) --label -l Optional label")
+	if !parsed.OptionalValue {
+		t.Fatalf("expected OptionalValue=true, got false")
+	}
+	if len(parsed.Flags) != 2 || parsed.Flags[0] != "label" || parsed.Flags[1] != "l" {
+		t.Fatalf("unexpected flags: %v", parsed.Flags)
+	}
+}
+
+func TestParseParamDetailsOptional(t *testing.T) {
+	parsed := parseParamDetails("@1 (optional) URL to extract")
+	if !parsed.Optional {
+		t.Fatalf("expected Optional=true, got false")
+	}
+	if parsed.Description != "URL to extract" {
+		t.Fatalf("expected Description='URL to extract', got %q", parsed.Description)
+	}
+	if !parsed.IsPositional || parsed.PositionalArgIndex != 1 {
+		t.Fatalf("expected Positional=true index=1, got %v index=%d", parsed.IsPositional, parsed.PositionalArgIndex)
+	}
+}
+
+func TestParseParamDetailsUnmatched(t *testing.T) {
+	parsed := parseParamDetails("(unmatched) Command-owned, otherwise-unrecognized argv.")
+	if !parsed.UnmatchedArgv {
+		t.Fatalf("expected UnmatchedArgv=true, got false")
+	}
+	if parsed.Description != "Command-owned, otherwise-unrecognized argv." {
+		t.Fatalf("unexpected description: %q", parsed.Description)
 	}
 }

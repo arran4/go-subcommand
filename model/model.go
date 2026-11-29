@@ -58,6 +58,8 @@ const (
 	// SourceTypeConstructor is supplied once when the generated root is
 	// constructed. It is neither parsed from argv nor acquired at execution.
 	SourceTypeConstructor SourceType = "constructor"
+	// SourceTypeFlagPresence supplies the parser's per-invocation presence map.
+	SourceTypeFlagPresence SourceType = "flag-presence"
 )
 
 type ParserType string
@@ -78,6 +80,221 @@ type FuncRef struct {
 type GeneratorConfig struct {
 	Type SourceType
 	Func *FuncRef
+	// Inputs names parameters made available to a provider. They are resolved
+	// within the command's generated field graph, not through globals.
+	Inputs              []string
+	ExplicitlyQualified bool `json:"-"`
+}
+
+// InitializerConfig specifies a mandatory initialization guard attached to a command node.
+type InitializerConfig struct {
+	Name            string
+	Func            *FuncRef
+	Inputs          []string
+	ReturnsError    bool
+	SignatureParams []ResolvedParamSpec `json:",omitempty"`
+	SignatureKnown  bool                `json:",omitempty"`
+	Filename        string              `json:",omitempty"`
+	Line            int                 `json:",omitempty"`
+	ResolvedInputs  []DependencyInput   `json:"-"`
+	IdentityKey     string              `json:"-"`
+}
+
+func (ic *InitializerConfig) CallFor(receiver string) string {
+	if ic.Func == nil || ic.Func.FunctionName == "" {
+		return ""
+	}
+	args := make([]string, 0, len(ic.Inputs))
+	for _, input := range ic.Inputs {
+		if receiver != "" {
+			args = append(args, receiver+"."+input)
+		} else {
+			args = append(args, input)
+		}
+	}
+	argumentList := strings.Join(args, ", ")
+	if ic.Func.CommandPackageName != "" {
+		return fmt.Sprintf("%s.%s(%s)", ic.Func.CommandPackageName, ic.Func.FunctionName, argumentList)
+	}
+	return fmt.Sprintf("%s(%s)", ic.Func.FunctionName, argumentList)
+}
+
+// SharedProviderConfig specifies a memoized, invocation-scoped typed provider hosted on a common ancestor.
+type SharedProviderConfig struct {
+	Name                    string
+	Type                    string
+	TypeImportPath          string
+	TypePackageName         string
+	CanonicalTypeKey        string          `json:",omitempty"`
+	TypeImports             []TypeImportRef `json:",omitempty"`
+	Func                    *FuncRef
+	Inputs                  []string
+	ReturnsError            bool
+	SignatureParams         []ResolvedParamSpec `json:",omitempty"`
+	SignatureKnown          bool                `json:",omitempty"`
+	Filename                string              `json:",omitempty"`
+	Line                    int                 `json:",omitempty"`
+	ResolvedInputs          []DependencyInput   `json:"-"`
+	IdentityKey             string              `json:"-"`
+	GeneratedByResolver     bool                `json:"-"`
+	AllocatedMethodName     string              `json:"-"`
+	AllocatedOnceFieldName  string              `json:"-"`
+	AllocatedValueFieldName string              `json:"-"`
+	AllocatedErrorFieldName string              `json:"-"`
+}
+
+func (sp *SharedProviderConfig) MethodName() string {
+	if sp.AllocatedMethodName != "" {
+		return sp.AllocatedMethodName
+	}
+	return toPascalCase(sp.Name)
+}
+
+func (sp *SharedProviderConfig) OnceFieldName() string {
+	if sp.AllocatedOnceFieldName != "" {
+		return sp.AllocatedOnceFieldName
+	}
+	return toCamelCase(sp.Name) + "Once"
+}
+
+func (sp *SharedProviderConfig) ValueFieldName() string {
+	if sp.AllocatedValueFieldName != "" {
+		return sp.AllocatedValueFieldName
+	}
+	return toCamelCase(sp.Name)
+}
+
+func (sp *SharedProviderConfig) ErrorFieldName() string {
+	if sp.AllocatedErrorFieldName != "" {
+		return sp.AllocatedErrorFieldName
+	}
+	return toCamelCase(sp.Name) + "Err"
+}
+
+func isPredeclaredGoTypeName(name string) bool {
+	switch name {
+	case "any", "bool", "byte", "complex64", "complex128", "error", "float32", "float64",
+		"int", "int8", "int16", "int32", "int64", "rune", "string",
+		"uint", "uint8", "uint16", "uint32", "uint64", "uintptr":
+		return true
+	default:
+		return false
+	}
+}
+
+func (sp *SharedProviderConfig) QualifiedType() string {
+	if sp.Type == "" {
+		return "any"
+	}
+	if sp.TypePackageName != "" && sp.TypePackageName != "main" && !strings.Contains(sp.Type, ".") {
+		trimmed := strings.TrimPrefix(sp.Type, "[]*")
+		trimmed = strings.TrimPrefix(trimmed, "[]")
+		trimmed = strings.TrimLeft(trimmed, "*")
+		if isPredeclaredGoTypeName(trimmed) || strings.ContainsAny(trimmed, "[](){}* ") {
+			return sp.Type
+		}
+		if strings.HasPrefix(sp.Type, "*") {
+			return "*" + sp.TypePackageName + "." + strings.TrimPrefix(sp.Type, "*")
+		}
+		if strings.HasPrefix(sp.Type, "[]*") {
+			return "[]*" + sp.TypePackageName + "." + strings.TrimPrefix(sp.Type, "[]*")
+		}
+		if strings.HasPrefix(sp.Type, "[]") {
+			return "[]" + sp.TypePackageName + "." + strings.TrimPrefix(sp.Type, "[]")
+		}
+		return sp.TypePackageName + "." + sp.Type
+	}
+	return sp.Type
+}
+
+// ResolvedCallFor renders the provider invocation using resolved graph inputs when available.
+func (sp *SharedProviderConfig) ResolvedCallFor(receiver string) string {
+	if sp.Func == nil || sp.Func.FunctionName == "" {
+		return ""
+	}
+	if len(sp.ResolvedInputs) == 0 && len(sp.Inputs) > 0 {
+		return sp.CallFor(receiver)
+	}
+	args := make([]string, 0, len(sp.ResolvedInputs))
+	for i, in := range sp.ResolvedInputs {
+		if in.Kind == DependencyInputProvider {
+			args = append(args, fmt.Sprintf("dep%d", i))
+			continue
+		}
+		expr := in.ParamExpr
+		if expr == "" {
+			expr = in.ParamName
+		}
+		if receiver != "" {
+			args = append(args, receiver+"."+expr)
+		} else {
+			args = append(args, expr)
+		}
+	}
+	argumentList := strings.Join(args, ", ")
+	if sp.Func.CommandPackageName != "" {
+		return fmt.Sprintf("%s.%s(%s)", sp.Func.CommandPackageName, sp.Func.FunctionName, argumentList)
+	}
+	return fmt.Sprintf("%s(%s)", sp.Func.FunctionName, argumentList)
+}
+
+func (sp *SharedProviderConfig) CallFor(receiver string) string {
+	if sp.Func == nil || sp.Func.FunctionName == "" {
+		return ""
+	}
+	args := make([]string, 0, len(sp.Inputs))
+	for _, input := range sp.Inputs {
+		if receiver != "" {
+			args = append(args, receiver+"."+input)
+		} else {
+			args = append(args, input)
+		}
+	}
+	argumentList := strings.Join(args, ", ")
+	if sp.Func.CommandPackageName != "" {
+		return fmt.Sprintf("%s.%s(%s)", sp.Func.CommandPackageName, sp.Func.FunctionName, argumentList)
+	}
+	return fmt.Sprintf("%s(%s)", sp.Func.FunctionName, argumentList)
+}
+
+func toPascalCase(s string) string {
+	if s == "" {
+		return ""
+	}
+	parts := strings.FieldsFunc(s, func(r rune) bool {
+		return r == '_' || r == '-' || r == ' '
+	})
+	var sb strings.Builder
+	for _, p := range parts {
+		if p == "" {
+			continue
+		}
+		sb.WriteString(strings.ToUpper(p[:1]) + p[1:])
+	}
+	return sb.String()
+}
+
+func toCamelCase(s string) string {
+	p := toPascalCase(s)
+	if p == "" {
+		return ""
+	}
+	return strings.ToLower(p[:1]) + p[1:]
+}
+
+func ExtractCallableReturnType(fnType string) string {
+	fnType = strings.TrimSpace(fnType)
+	if !strings.HasPrefix(fnType, "func()") {
+		return fnType
+	}
+	ret := strings.TrimSpace(strings.TrimPrefix(fnType, "func()"))
+	ret = strings.TrimPrefix(ret, "(")
+	ret = strings.TrimSuffix(ret, ")")
+	parts := strings.Split(ret, ",")
+	if len(parts) > 0 {
+		return strings.TrimSpace(parts[0])
+	}
+	return strings.TrimSpace(ret)
 }
 
 type ParserConfig struct {
@@ -85,9 +302,21 @@ type ParserConfig struct {
 	Func *FuncRef
 }
 
+type PlusOperationConfig struct {
+	Mode string   `json:",omitempty"`
+	Func *FuncRef `json:",omitempty"`
+}
+
 // Command represents a top-level command.
 type Command struct {
 	*DataModel
+	// Metadata records an explicit functionless declaration, independently of FunctionName.
+	Metadata        *CommandMetadata
+	ManSections     []ManSection
+	Initializers    []*InitializerConfig
+	SharedProviders []*SharedProviderConfig
+	Requirements    []*RequirementConfig
+	ExecutionSteps  []*ExecutionStep `json:"-"`
 	// MainCmdName is the name of the command (usually derived from the function name).
 	MainCmdName string
 	// SubCommands is the list of direct subcommands for this command.
@@ -120,6 +349,8 @@ type Command struct {
 	Aliases []string
 	// DefaultRoute specifies an explicit default route for bare invocation (e.g. "help simple" or "tools docs simple").
 	DefaultRoute string
+	// NoCommand is independent of executable default routing.
+	NoCommand NoCommandPolicy
 	// CLIParser is the explicit runtime CLI parser backend selected for this command.
 	CLIParser string
 	// ResolvedCLIParser is the validated runtime CLI parser backend after inheritance and generator defaults.
@@ -131,6 +362,8 @@ type Command struct {
 	// SuppressGoGenerate omits the nested regeneration directive from generated
 	// main.go. Its zero value retains the compatible default of emitting it.
 	SuppressGoGenerate bool
+	// RegenerationCommand is the documented project-owned generation command.
+	RegenerationCommand string
 }
 
 // GeneratedPackage returns the package name used by generated command source.
@@ -216,6 +449,13 @@ type FunctionParameter struct {
 	DeclaredIn string
 	// Required indicates if the parameter is mandatory.
 	Required bool
+	// Optional indicates if the parameter is explicitly optional (e.g. via `(optional)`).
+	Optional bool
+	// OptionalValue marks a flag whose durable value observes whether it was
+	// omitted, supplied without a value, or supplied with an explicit value.
+	// It binds directly to native Go scalar types, pointers, and slices, preserving
+	// three-state semantics where the declared type can represent them.
+	OptionalValue bool
 	// Generator specifies the source of the parameter value.
 	Generator GeneratorConfig
 	// Parser holds configuration for value parsing.
@@ -228,13 +468,60 @@ type FunctionParameter struct {
 	// It is parser metadata and is intentionally excluded from serialized models.
 	InheritedFrom string `json:"-"`
 
-	TypeImportPath  string
-	TypePackageName string
-	TypeName        string
+	// ShortAliases is the list of short option names (e.g., "v", "q") distinct from long names.
+	ShortAliases []string `json:",omitempty"`
+	// LongAliases is the list of long option names (e.g., "verbose", "quiet", "a") distinct from short names.
+	LongAliases []string `json:",omitempty"`
+	// PlusBare configures an explicit bare plus operation (+flag or ++flag without a value).
+	PlusBare PlusOperationConfig `json:",omitempty"`
+	// PlusValue configures an explicit assigned plus operation (+flag=val or ++flag=val).
+	PlusValue PlusOperationConfig `json:",omitempty"`
+
+	// IsUnmatchedArgv indicates that the parameter receives otherwise-unrecognized argv tokens.
+	IsUnmatchedArgv bool `json:",omitempty"`
+
+	TypeImportPath        string
+	TypePackageName       string
+	TypeName              string
+	CanonicalTypeKey      string          `json:"-"`
+	TypeImports           []TypeImportRef `json:"-"`
+	HasExplicitCLISpec    bool            `json:"-"`
+	CallableReturnTypeKey string          `json:"-"`
+	CallableReturnsError  bool            `json:"-"`
+	IsCallableInfallible  bool            `json:"-"`
+	BoundByResolver       bool            `json:"-"`
+
+	SharedProvider *SharedProviderConfig
+	IsLazyCallable bool
+}
+
+func (p *FunctionParameter) IsLazyCallableType() bool {
+	return strings.HasPrefix(p.Type, "func()")
+}
+
+// IsBuiltinCLIType reports whether p has a built-in CLI flag/positional type
+// that must never be silently converted into an implicitly bound provider.
+func (p *FunctionParameter) IsBuiltinCLIType() bool {
+	if p.IsLazyCallableType() || p.IsFlagPresence() {
+		return false
+	}
+	if p.IsReader() || p.IsWriter() || p.IsDuration() {
+		return true
+	}
+	if strings.Contains(p.Type, "map[") || strings.Contains(p.Type, "func(") || strings.Contains(p.Type, "chan ") || strings.Contains(p.Type, "<-chan") || strings.Contains(p.Type, "interface{") || strings.Contains(p.Type, "struct{") {
+		return false
+	}
+	if p.TypeImportPath != "" {
+		return false
+	}
+	return isPredeclaredGoTypeName(p.BaseType()) && p.BaseType() != "error" && p.BaseType() != "any" && p.BaseType() != "uintptr"
 }
 
 func (dm *DataModel) Validate() error {
 	for _, cmd := range dm.Commands {
+		if err := cmd.ResolveSharedProviders(); err != nil {
+			return err
+		}
 		if err := cmd.Validate(); err != nil {
 			return err
 		}
@@ -242,7 +529,53 @@ func (dm *DataModel) Validate() error {
 	return nil
 }
 
-func (cmd *Command) Validate() error {
+func (cmd *Command) Validate() (err error) {
+	defer func() { err = metadataError(cmd.Metadata, err) }()
+	seenInits := make(map[string]bool)
+	for _, ic := range cmd.Initializers {
+		if ic.Func == nil || ic.Func.FunctionName == "" {
+			return fmt.Errorf("command %s: initializer declaration has no function", cmd.MainCmdName)
+		}
+		if seenInits[ic.Name] {
+			return fmt.Errorf("command %s: duplicate initializer %q", cmd.MainCmdName, ic.Name)
+		}
+		seenInits[ic.Name] = true
+		if len(ic.ResolvedInputs) != len(ic.Inputs) {
+			for _, in := range ic.Inputs {
+				if cmd.FindParameter(in) == nil {
+					return fmt.Errorf("command %s: initializer %q references unknown parameter %q", cmd.MainCmdName, ic.Name, in)
+				}
+			}
+		}
+	}
+	seenShared := make(map[string]bool)
+	for _, sp := range cmd.SharedProviders {
+		if sp.Func == nil || sp.Func.FunctionName == "" {
+			return fmt.Errorf("command %s: shared provider declaration has no function", cmd.MainCmdName)
+		}
+		if !sp.GeneratedByResolver {
+			if seenShared[sp.Name] {
+				return fmt.Errorf("command %s: duplicate shared provider %q", cmd.MainCmdName, sp.Name)
+			}
+			seenShared[sp.Name] = true
+		}
+		if len(sp.ResolvedInputs) != len(sp.Inputs) {
+			for _, in := range sp.Inputs {
+				if cmd.FindParameter(in) == nil {
+					return fmt.Errorf("command %s: shared provider %q references unknown parameter %q", cmd.MainCmdName, sp.Name, in)
+				}
+			}
+		}
+	}
+	switch cmd.NoCommand {
+	case NoCommandDefault:
+	case NoCommandError:
+		if cmd.FunctionName != "" || cmd.DefaultRoute != "" {
+			return fmt.Errorf("command %s: No command: error conflicts with a root action or Default route", cmd.MainCmdName)
+		}
+	default:
+		return fmt.Errorf("command %s: unsupported No command policy %q", cmd.MainCmdName, cmd.NoCommand)
+	}
 	if cmd.DefaultRoute != "" {
 		if err := cmd.validateDefaultRoute(); err != nil {
 			return err
@@ -342,7 +675,44 @@ func (cmd *Command) validateRootAliases() error {
 	return nil
 }
 
-func (sc *SubCommand) Validate() error {
+func (sc *SubCommand) Validate() (err error) {
+	defer func() { err = metadataError(sc.Metadata, err) }()
+	seenInits := make(map[string]bool)
+	for _, ic := range sc.Initializers {
+		if ic.Func == nil || ic.Func.FunctionName == "" {
+			return fmt.Errorf("command %s: initializer declaration has no function", sc.ProgName())
+		}
+		if seenInits[ic.Name] {
+			return fmt.Errorf("command %s: duplicate initializer %q", sc.ProgName(), ic.Name)
+		}
+		seenInits[ic.Name] = true
+		if len(ic.ResolvedInputs) != len(ic.Inputs) {
+			for _, in := range ic.Inputs {
+				if sc.FindParameter(in) == nil {
+					return fmt.Errorf("command %s: initializer %q references unknown parameter %q", sc.ProgName(), ic.Name, in)
+				}
+			}
+		}
+	}
+	seenShared := make(map[string]bool)
+	for _, sp := range sc.SharedProviders {
+		if sp.Func == nil || sp.Func.FunctionName == "" {
+			return fmt.Errorf("command %s: shared provider declaration has no function", sc.ProgName())
+		}
+		if !sp.GeneratedByResolver {
+			if seenShared[sp.Name] {
+				return fmt.Errorf("command %s: duplicate shared provider %q", sc.ProgName(), sp.Name)
+			}
+			seenShared[sp.Name] = true
+		}
+		if len(sp.ResolvedInputs) != len(sp.Inputs) {
+			for _, in := range sp.Inputs {
+				if sc.FindParameter(in) == nil {
+					return fmt.Errorf("command %s: shared provider %q references unknown parameter %q", sc.ProgName(), sp.Name, in)
+				}
+			}
+		}
+	}
 	for _, alias := range sc.Aliases {
 		if strings.EqualFold(alias, sc.SubCommandName) {
 			return fmt.Errorf("command %s: alias %q on subcommand %q cannot alias itself", sc.ProgName(), alias, sc.SubCommandName)
@@ -371,7 +741,7 @@ func (sc *SubCommand) Validate() error {
 // acquisition helpers for reader or writer parameters.
 func (cmd *Command) HasIOParameters() bool {
 	for _, p := range cmd.Parameters {
-		if p.IsReader() || p.IsWriter() {
+		if !p.HasGenerator() && !p.HasConstructor() && (p.IsReader() || p.IsWriter()) {
 			return true
 		}
 	}
@@ -399,11 +769,148 @@ func (cmd *Command) HasConstructorParameters() bool {
 	return len(cmd.ConstructorParameters()) > 0
 }
 
+func pickUniqueName(preferred string, fallbacks []string, numberedPrefix string, used ...map[string]bool) string {
+	isUsed := func(name string) bool {
+		if name == "" {
+			return true
+		}
+		for _, m := range used {
+			if m[name] {
+				return true
+			}
+		}
+		return false
+	}
+	if !isUsed(preferred) {
+		return preferred
+	}
+	for _, fb := range fallbacks {
+		if !isUsed(fb) {
+			return fb
+		}
+	}
+	base := numberedPrefix
+	if base == "" {
+		base = preferred
+	}
+	for i := 2; ; i++ {
+		cand := fmt.Sprintf("%s%d", base, i)
+		if !isUsed(cand) {
+			return cand
+		}
+	}
+}
+
+func (cmd *Command) streamFieldNames() (stdin, stdout, stderr string) {
+	used := map[string]bool{
+		"FlagSet":         true,
+		"Commands":        true,
+		"Version":         true,
+		"Commit":          true,
+		"Date":            true,
+		"CommandAction":   true,
+		"plusMinusCommit": true,
+		"seenFlags":       true,
+		"cleanups":        true,
+		"cleanupMu":       true,
+		"resets":          true,
+		"registerCleanup": true,
+		"registerReset":   true,
+		"outputStdout":    true,
+		"outputStderr":    true,
+		"inputStdin":      true,
+		"commitAll":       true,
+		"hasSeenFlag":     true,
+		"Usage":           true,
+		"usageError":      true,
+		"commandPath":     true,
+		"UsageRecursive":  true,
+		"Execute":         true,
+	}
+	for _, p := range cmd.Parameters {
+		used[p.Name] = true
+	}
+	for _, sp := range cmd.SharedProviders {
+		used[sp.MethodName()] = true
+		used[sp.ValueFieldName()] = true
+		used[sp.OnceFieldName()] = true
+		used[sp.ErrorFieldName()] = true
+	}
+	for _, sc := range cmd.SubCommands {
+		used[sc.ConstructorMethodName] = true
+	}
+
+	stdin = pickUniqueName("Stdin", []string{"stdinStream"}, "stdinStream", used)
+	used[stdin] = true
+	stdout = pickUniqueName("Stdout", []string{"stdoutStream"}, "stdoutStream", used)
+	used[stdout] = true
+	stderr = pickUniqueName("Stderr", []string{"stderrStream"}, "stderrStream", used)
+	used[stderr] = true
+	return stdin, stdout, stderr
+}
+
+func (cmd *Command) StdinFieldName() string {
+	stdin, _, _ := cmd.streamFieldNames()
+	return stdin
+}
+
+func (cmd *Command) StdoutFieldName() string {
+	_, stdout, _ := cmd.streamFieldNames()
+	return stdout
+}
+
+func (cmd *Command) StderrFieldName() string {
+	_, _, stderr := cmd.streamFieldNames()
+	return stderr
+}
+
+func (cmd *Command) RootOptionsIOFieldName() string {
+	used := make(map[string]bool)
+	for _, p := range cmd.ConstructorParameters() {
+		used[p.Name] = true
+	}
+	return pickUniqueName("IO", []string{"Streams", "CommandIO"}, "IO", used)
+}
+
+func (cmd *Command) ConstructorArgName(target *FunctionParameter) string {
+	fixed := map[string]bool{
+		"name":    true,
+		"version": true,
+		"commit":  true,
+		"date":    true,
+	}
+	if !fixed[target.Name] {
+		return target.Name
+	}
+	used := map[string]bool{
+		"name":    true,
+		"version": true,
+		"commit":  true,
+		"date":    true,
+	}
+	for _, p := range cmd.ConstructorParameters() {
+		if p != target && !fixed[p.Name] {
+			used[p.Name] = true
+		}
+	}
+	for _, p := range cmd.ConstructorParameters() {
+		if !fixed[p.Name] {
+			continue
+		}
+		cand := pickUniqueName(p.Name+"Arg", nil, p.Name+"Arg", used)
+		if p == target {
+			return cand
+		}
+		used[cand] = true
+	}
+	return target.Name
+}
+
 // HasIOParameters reports whether this subcommand tree needs generated file
 // acquisition helpers for reader or writer parameters.
 func (sc *SubCommand) HasIOParameters() bool {
 	for _, p := range sc.Parameters {
-		if p.IsReader() || p.IsWriter() {
+		if !p.HasGenerator() && !p.HasConstructor() && (p.IsReader() || p.IsWriter()) {
 			return true
 		}
 	}
@@ -458,10 +965,73 @@ func validateSubCommandCollisions(parentName string, isRoot bool, subCommands []
 	return nil
 }
 
+// IsRequiredPositional reports whether this positional parameter is strictly mandatory.
+func (p *FunctionParameter) IsRequiredPositional() bool {
+	return p.IsPositional && !p.IsVarArg && !p.HasDefaultValue && !p.Optional
+}
+
 func validateParameters(params []*FunctionParameter, cmdName string) error {
 	var hasOptionalPos bool
 	var hasVarArg bool
+	var hasPositionalOrVarArg bool
+	var unmatchedCount int
 	for _, p := range params {
+		if p.IsPositional || p.IsVarArg {
+			hasPositionalOrVarArg = true
+		}
+		if p.IsUnmatchedArgv {
+			unmatchedCount++
+			if p.Type != "[]string" {
+				return fmt.Errorf("command %s: parameter %s with (unmatched) must have type []string, got %s", cmdName, p.Name, p.Type)
+			}
+			if p.IsPositional || p.IsVarArg {
+				return fmt.Errorf("command %s: parameter %s cannot combine (unmatched) with positional metadata", cmdName, p.Name)
+			}
+			if p.Required {
+				return fmt.Errorf("command %s: parameter %s cannot combine (unmatched) with required metadata", cmdName, p.Name)
+			}
+			if p.Inherited {
+				return fmt.Errorf("command %s: parameter %s cannot be inherited", cmdName, p.Name)
+			}
+			if p.HasGenerator() || p.HasConstructor() {
+				return fmt.Errorf("command %s: parameter %s cannot combine (unmatched) with provider or constructor", cmdName, p.Name)
+			}
+			if p.OptionalValue {
+				return fmt.Errorf("command %s: parameter %s cannot combine (unmatched) with (optional value)", cmdName, p.Name)
+			}
+			if p.HasDefaultValue {
+				return fmt.Errorf("command %s: parameter %s cannot combine (unmatched) with default value", cmdName, p.Name)
+			}
+			if len(p.FlagAliases) > 0 || len(p.ShortAliases) > 0 || len(p.LongAliases) > 0 {
+				return fmt.Errorf("command %s: parameter %s cannot combine (unmatched) with flag aliases or flags", cmdName, p.Name)
+			}
+			if p.PlusBare.Mode != "" || p.PlusBare.Func != nil || p.PlusValue.Mode != "" || p.PlusValue.Func != nil {
+				return fmt.Errorf("command %s: parameter %s cannot combine (unmatched) with plus-minus modifiers", cmdName, p.Name)
+			}
+		}
+		if p.IsFlagPresence() && (p.Type != "map[string]bool" || p.IsPositional || p.IsVarArg || p.Required || p.HasDefaultValue || p.Inherited || len(p.FlagAliases) != 0 || p.Parser.Type != "" || p.Generator.Func != nil) {
+			return fmt.Errorf("parameter %q: flag presence requires map[string]bool without positional, inherited, required, default, parser or provider options", p.Name)
+		}
+		if p.Optional {
+			if p.Required {
+				return fmt.Errorf("command %s: parameter %s cannot be both required and optional", cmdName, p.Name)
+			}
+			if p.Inherited {
+				return fmt.Errorf("command %s: parameter %s: (optional) annotation cannot be used on an inherited parameter", cmdName, p.Name)
+			}
+			if p.HasConstructor() {
+				return fmt.Errorf("command %s: parameter %s: (optional) annotation cannot be used on a constructor parameter", cmdName, p.Name)
+			}
+			if p.HasGenerator() {
+				return fmt.Errorf("command %s: parameter %s: (optional) annotation cannot be used on a generator/provider parameter", cmdName, p.Name)
+			}
+			if p.IsVarArg {
+				return fmt.Errorf("command %s: parameter %s: (optional) annotation cannot be used on a variadic parameter; variadic arguments are already omittable", cmdName, p.Name)
+			}
+			if !p.IsPositional {
+				return fmt.Errorf("command %s: parameter %s: (optional) annotation applies only to positional parameters; for named flags with optional values use (optional value)", cmdName, p.Name)
+			}
+		}
 		if !p.IsPositional {
 			continue
 		}
@@ -475,7 +1045,7 @@ func validateParameters(params []*FunctionParameter, cmdName string) error {
 			return fmt.Errorf("command %s: positional argument %s appears after a variadic argument", cmdName, p.Name)
 		}
 
-		if p.HasDefaultValue {
+		if !p.IsRequiredPositional() {
 			hasOptionalPos = true
 		} else {
 			if hasOptionalPos {
@@ -484,9 +1054,80 @@ func validateParameters(params []*FunctionParameter, cmdName string) error {
 		}
 	}
 
+	if unmatchedCount > 1 {
+		return fmt.Errorf("command %s: multiple parameters marked with (unmatched)", cmdName)
+	}
+	if unmatchedCount > 0 && hasPositionalOrVarArg {
+		return fmt.Errorf("command %s: cannot combine (unmatched) argv filter with positional arguments", cmdName)
+	}
+
 	for _, p := range params {
-		if p.IsFile() {
+		if p.OptionalValue {
+			if p.IsVarArg {
+				return fmt.Errorf("command %q, parameter %q: (optional value) applies to named flags, not a variadic positional argument; use a zero-minimum variadic tail to make positional arguments omittable, or declare a separate named flag", cmdName, p.Name)
+			}
+			if p.IsPositional {
+				return fmt.Errorf("command %q, parameter %q: (optional value) applies to named flags (--name or --name=value), not positional @N; use a positional default (for example, @1 with (default: \".\")) to make an argument omittable", cmdName, p.Name)
+			}
+			if p.HasGenerator() {
+				return fmt.Errorf("command %q, parameter %q: conflicting value sources: (optional value) binds a CLI flag while (generator: ...) supplies the same parameter; declare separate parameters, e.g. raw []*string with (optional value) --raw, and dest with (generator: Convert(raw))", cmdName, p.Name)
+			}
+			if !p.IsSupportedOptionalValueType() {
+				return fmt.Errorf("command %s: parameter %s has type %s which is unsupported for (optional value); supported types are scalar primitives (T), pointers (*T, **T), and slices ([]T, []*T)", cmdName, p.Name, p.Type)
+			}
+		}
+		if p.IsFile() && !p.HasGenerator() && !p.HasConstructor() && !p.HasCustomParser() {
 			return fmt.Errorf("parameter %q has type *os.File but no implicit file access mode; use io.Reader/io.ReadCloser for input, io.Writer/io.WriteCloser for output, or configure an explicit provider", p.Name)
+		}
+		if strings.Contains(p.Type, "map[") && !p.IsFlagPresence() && !p.HasGenerator() && !p.HasConstructor() && !p.HasCustomParser() {
+			return fmt.Errorf("parameter %s: unsupported type %s without (flag presence)", p.Name, p.Type)
+		}
+		if p.IsLazyCallableType() && !p.HasGenerator() && !p.HasConstructor() {
+			return fmt.Errorf("command %s: parameter %q has lazy callable type %s without a matching provider in scope", cmdName, p.Name, p.Type)
+		}
+	}
+	return validateGeneratorDependencies(params, cmdName)
+}
+
+func validateGeneratorDependencies(params []*FunctionParameter, cmdName string) error {
+	all := make(map[string]*FunctionParameter)
+	providers := make(map[string]*FunctionParameter)
+	for _, param := range params {
+		all[param.Name] = param
+		if param.Generator.Type == SourceTypeGenerator && !param.Inherited && param.SharedProvider == nil {
+			providers[param.Name] = param
+		}
+	}
+	state := make(map[string]uint8)
+	var visit func(*FunctionParameter) error
+	visit = func(provider *FunctionParameter) error {
+		switch state[provider.Name] {
+		case 1:
+			return fmt.Errorf("command %s: generator dependency cycle includes %s", cmdName, provider.Name)
+		case 2:
+			return nil
+		}
+		state[provider.Name] = 1
+		for _, input := range provider.Generator.Inputs {
+			param, ok := all[input]
+			if !ok {
+				return fmt.Errorf("command %s: generator %s references unknown dependency %s", cmdName, provider.Name, input)
+			}
+			if dependency := providers[param.Name]; dependency != nil {
+				if err := visit(dependency); err != nil {
+					return err
+				}
+			}
+		}
+		state[provider.Name] = 2
+		return nil
+	}
+	for _, provider := range params {
+		if providers[provider.Name] == nil {
+			continue
+		}
+		if err := visit(provider); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -512,7 +1153,9 @@ func (p *FunctionParameter) FlagString() string {
 	flags := strings.Join(parts, ", ")
 
 	typeStr := ""
-	if p.Type != "bool" {
+	if p.OptionalValue {
+		typeStr = " [=" + p.Type + "]"
+	} else if p.Type != "bool" {
 		typeStr = " " + p.Type
 	}
 	return flags + typeStr
@@ -606,13 +1249,27 @@ func (p *FunctionParameter) HasPointer() bool {
 	return strings.HasPrefix(t, "*")
 }
 
+// PointerDepth returns the number of pointer indirections on the scalar type.
+func (p *FunctionParameter) PointerDepth() int {
+	t := p.Type
+	t = strings.TrimPrefix(t, "[]")
+	depth := 0
+	for strings.HasPrefix(t, "*") {
+		depth++
+		t = strings.TrimPrefix(t, "*")
+	}
+	return depth
+}
+
 // BaseType returns the underlying Go type spelling (stripping * and []).
 // It deliberately preserves source import qualifiers so the result remains
 // valid Go syntax (for example, stream.Reader).
 func (p *FunctionParameter) BaseType() string {
 	t := p.Type
 	t = strings.TrimPrefix(t, "[]")
-	t = strings.TrimPrefix(t, "*")
+	for strings.HasPrefix(t, "*") {
+		t = strings.TrimPrefix(t, "*")
+	}
 	return t
 }
 
@@ -635,6 +1292,140 @@ func (p *FunctionParameter) GeneratedType() string {
 	}
 	prefix := strings.TrimSuffix(p.Type, p.BaseType())
 	return prefix + p.CanonicalBaseType()
+}
+
+// BareValueCode returns the Go expression representing the bare/default value of the parameter.
+func (p *FunctionParameter) BareValueCode() string {
+	if p.HasDefaultValue && p.Default != "" {
+		if p.IsString() && !strings.HasPrefix(p.Default, `"`) {
+			return fmt.Sprintf("%q", p.Default)
+		}
+		return p.Default
+	}
+	if p.IsBool() {
+		return "true"
+	}
+	if p.IsString() {
+		return `""`
+	}
+	if p.IsDuration() {
+		return "0"
+	}
+	base := p.BaseType()
+	switch base {
+	case "int", "int64", "int32", "int16", "int8",
+		"uint", "uint64", "uint32", "uint16", "uint8",
+		"float64", "float32":
+		return "0"
+	}
+	return fmt.Sprintf("*new(%s)", base)
+}
+
+// ZeroValueCode returns the Go expression representing the zero value of the parameter.
+func (p *FunctionParameter) ZeroValueCode() string {
+	if p.IsBool() {
+		return "false"
+	}
+	if p.IsString() {
+		return `""`
+	}
+	if p.IsDuration() {
+		return "0"
+	}
+	base := p.BaseType()
+	switch base {
+	case "int", "int64", "int32", "int16", "int8",
+		"uint", "uint64", "uint32", "uint16", "uint8",
+		"float64", "float32":
+		return "0"
+	}
+	return fmt.Sprintf("*new(%s)", base)
+}
+
+// DefaultValueCode returns the Go expression representing the default value or zero value.
+func (p *FunctionParameter) DefaultValueCode() string {
+	if p.HasDefaultValue && p.Default != "" {
+		if p.IsString() && !strings.HasPrefix(p.Default, `"`) {
+			return fmt.Sprintf("%q", p.Default)
+		}
+		return p.Default
+	}
+	return p.ZeroValueCode()
+}
+
+// SupportsBarePlus returns true if the parameter supports a bare plus operation (+flag or ++flag).
+func (p *FunctionParameter) SupportsBarePlus() bool {
+	if p.IsBool() {
+		return true
+	}
+	return p.PlusBare.Mode != "" || (p.PlusBare.Func != nil && p.PlusBare.Func.FunctionName != "")
+}
+
+// SupportsValuePlus returns true if the parameter supports an assigned plus operation (+flag=val or ++flag=val).
+func (p *FunctionParameter) SupportsValuePlus() bool {
+	return p.PlusValue.Mode != "" || (p.PlusValue.Func != nil && p.PlusValue.Func.FunctionName != "")
+}
+
+// BarePlusCall returns the expression to evaluate for a bare plus operation.
+func (p *FunctionParameter) BarePlusCall() string {
+	if p.PlusBare.Func != nil && p.PlusBare.Func.FunctionName != "" {
+		if p.PlusBare.Func.CommandPackageName != "" {
+			return fmt.Sprintf("%s.%s()", p.PlusBare.Func.CommandPackageName, p.PlusBare.Func.FunctionName)
+		}
+		return fmt.Sprintf("%s()", p.PlusBare.Func.FunctionName)
+	}
+	if p.PlusBare.Mode == "zero" {
+		return p.ZeroValueCode()
+	}
+	if p.PlusBare.Mode == "reset" {
+		return p.DefaultValueCode()
+	}
+	return ""
+}
+
+// ValuePlusCall returns the expression to evaluate for an assigned plus operation.
+func (p *FunctionParameter) ValuePlusCall(valName string) string {
+	if p.PlusValue.Func != nil && p.PlusValue.Func.FunctionName != "" {
+		if p.PlusValue.Func.CommandPackageName != "" {
+			return fmt.Sprintf("%s.%s(%s)", p.PlusValue.Func.CommandPackageName, p.PlusValue.Func.FunctionName, valName)
+		}
+		return fmt.Sprintf("%s(%s)", p.PlusValue.Func.FunctionName, valName)
+	}
+	if p.PlusValue.Mode == "set" {
+		return valName
+	}
+	return valName
+}
+
+// IsSupportedOptionalValueType returns true if the parameter type is supported
+// by the optional-value flag contract.
+func (p *FunctionParameter) IsSupportedOptionalValueType() bool {
+	if p.IsReader() || p.IsWriter() || p.IsFile() || p.IsFlagPresence() {
+		return false
+	}
+	depth := p.PointerDepth()
+	if p.IsSlice() {
+		if depth > 1 {
+			return false
+		}
+	} else {
+		if depth > 2 {
+			return false
+		}
+	}
+	base := p.BaseType()
+	if p.HasCustomParser() {
+		return true
+	}
+	switch base {
+	case "string", "bool", "time.Duration",
+		"int", "int64", "int32", "int16", "int8",
+		"uint", "uint64", "uint32", "uint16", "uint8",
+		"float64", "float32":
+		return true
+	default:
+		return false
+	}
 }
 
 func (p *FunctionParameter) IsBool() bool {
@@ -744,6 +1535,12 @@ func (p *FunctionParameter) TypeDescription() string {
 
 // SubCommand represents a subcommand within a command tree.
 type SubCommand struct {
+	Metadata        *CommandMetadata
+	ManSections     []ManSection
+	Initializers    []*InitializerConfig
+	SharedProviders []*SharedProviderConfig
+	Requirements    []*RequirementConfig
+	ExecutionSteps  []*ExecutionStep `json:"-"`
 	*Command
 	// Parent points to the parent command.
 	Parent *SubCommand
@@ -968,6 +1765,9 @@ func displayWidth(s string) int {
 // listings use direct child names. Built-in help rows participate when they
 // are displayed so their descriptions align with generated commands.
 func (sc *SubCommand) UsageSubcommandWidth(recursive bool) int {
+	if len(sc.SubCommands) == 0 {
+		return 0
+	}
 	max := 0
 	consider := func(label string) {
 		if l := displayWidth(label); l > max {
@@ -1009,7 +1809,7 @@ func (sc *SubCommand) ProgName() string {
 func (sc *SubCommand) MaxFlagLength() int {
 	max := 0
 	for _, p := range sc.AllParameters() {
-		if p.HasGenerator() || p.HasConstructor() {
+		if p.HasGenerator() || p.HasConstructor() || p.IsPositional || p.IsUnmatchedArgv {
 			continue
 		}
 		l := displayWidth(p.FlagString())
@@ -1017,12 +1817,36 @@ func (sc *SubCommand) MaxFlagLength() int {
 			max = l
 		}
 	}
+	if len(sc.SubCommands) == 0 && sc.HasAction() {
+		if l := displayWidth("-h, --help"); l > max {
+			max = l
+		}
+	}
 	return max
+}
+
+func (cmd *Command) HasUnmatchedArgv() bool {
+	if cmd == nil {
+		return false
+	}
+	return cmd.UnmatchedArgvParam() != nil
+}
+
+func (cmd *Command) UnmatchedArgvParam() *FunctionParameter {
+	if cmd == nil {
+		return nil
+	}
+	for _, p := range cmd.Parameters {
+		if p.IsUnmatchedArgv {
+			return p
+		}
+	}
+	return nil
 }
 
 func requiredFlagPresent(params []*FunctionParameter) bool {
 	for _, p := range params {
-		if p.Required && !p.Inherited && !p.IsPositional && !p.HasGenerator() && !p.HasConstructor() {
+		if p.Required && !p.Inherited && !p.IsPositional && !p.HasGenerator() && !p.HasConstructor() && !p.IsUnmatchedArgv {
 			return true
 		}
 	}
@@ -1033,8 +1857,298 @@ func (cmd *Command) HasRequiredFlags() bool {
 	return requiredFlagPresent(cmd.Parameters)
 }
 
+// HasPlusMinusInHierarchy reports whether the root command uses the plus-minus runtime CLI parser backend.
+func (cmd *Command) HasPlusMinusInHierarchy() bool {
+	if cmd == nil {
+		return false
+	}
+	return cmd.ResolvedCLIParser == "plus-minus"
+}
+
+// RequiredFlagSatisfier specifies a command receiver in the active command hierarchy
+// and flag name that can satisfy a required parameter.
+type RequiredFlagSatisfier struct {
+	// Accessor is the receiver path relative to the executing subcommand struct (e.g. "RootCmd", "ParentCmd", or "" for self).
+	Accessor string
+	// FlagKey is the parameter key in seenFlags for that scope.
+	FlagKey string
+}
+
+// PathRequiredFlag describes a required flag along the active command path,
+// including its declaration command and the valid scope satisfiers.
+type PathRequiredFlag struct {
+	*FunctionParameter
+	DeclaringCommand string
+	Satisfiers       []RequiredFlagSatisfier
+}
+
+// PathRequiredFlags returns all non-positional required flags for the root command.
+func (cmd *Command) PathRequiredFlags() []*PathRequiredFlag {
+	if cmd == nil {
+		return nil
+	}
+	var result []*PathRequiredFlag
+	for _, p := range cmd.Parameters {
+		if p.Required && !p.IsPositional && !p.HasGenerator() && !p.HasConstructor() {
+			result = append(result, &PathRequiredFlag{
+				FunctionParameter: p,
+				DeclaringCommand:  cmd.MainCmdName,
+				Satisfiers: []RequiredFlagSatisfier{
+					{
+						Accessor: "",
+						FlagKey:  p.Name,
+					},
+				},
+			})
+		}
+	}
+	return result
+}
+
+// HasPathRequiredFlags reports whether there are required flags for the root command.
+func (cmd *Command) HasPathRequiredFlags() bool {
+	return len(cmd.PathRequiredFlags()) > 0
+}
+
 func (sc *SubCommand) HasRequiredFlags() bool {
 	return requiredFlagPresent(sc.Parameters)
+}
+
+func (sc *SubCommand) HasUnmatchedArgv() bool {
+	if sc == nil {
+		return false
+	}
+	return sc.UnmatchedArgvParam() != nil
+}
+
+func (sc *SubCommand) UnmatchedArgvParam() *FunctionParameter {
+	if sc == nil {
+		return nil
+	}
+	for _, p := range sc.Parameters {
+		if p.IsUnmatchedArgv {
+			return p
+		}
+	}
+	return nil
+}
+
+// HasPlusMinusInHierarchy reports whether this subcommand or any of its ancestors uses plus-minus.
+func (sc *SubCommand) HasPlusMinusInHierarchy() bool {
+	if sc == nil {
+		return false
+	}
+	if sc.ResolvedCLIParser == "plus-minus" {
+		return true
+	}
+	if sc.Parent != nil {
+		return sc.Parent.HasPlusMinusInHierarchy()
+	}
+	if sc.Command != nil {
+		return sc.Command.ResolvedCLIParser == "plus-minus"
+	}
+	return false
+}
+
+// PathRequiredFlags returns all non-positional required flags across the command hierarchy
+// from root down to this subcommand, tracking declaration ownership and all valid scope satisfiers.
+func (sc *SubCommand) PathRequiredFlags() []*PathRequiredFlag {
+	if sc == nil {
+		return nil
+	}
+
+	type scopeInfo struct {
+		cmdName     string
+		structName  string
+		accessor    string
+		params      []*FunctionParameter
+		isPlusMinus bool
+	}
+
+	var scopes []scopeInfo
+	if sc.Command != nil {
+		scopes = append(scopes, scopeInfo{
+			cmdName:     sc.MainCmdName,
+			structName:  "RootCmd",
+			accessor:    "RootCmd",
+			params:      sc.Command.Parameters,
+			isPlusMinus: sc.Command.ResolvedCLIParser == "plus-minus",
+		})
+	}
+
+	var ancestors []*SubCommand
+	for curr := sc.Parent; curr != nil; curr = curr.Parent {
+		ancestors = append([]*SubCommand{curr}, ancestors...)
+	}
+	for _, a := range ancestors {
+		scopes = append(scopes, scopeInfo{
+			cmdName:     a.SubCommandName,
+			structName:  a.SubCommandStructName,
+			accessor:    a.SubCommandStructName,
+			params:      a.Parameters,
+			isPlusMinus: a.ResolvedCLIParser == "plus-minus",
+		})
+	}
+
+	scopes = append(scopes, scopeInfo{
+		cmdName:     sc.SubCommandName,
+		structName:  sc.SubCommandStructName,
+		accessor:    "", // self
+		params:      sc.Parameters,
+		isPlusMinus: sc.ResolvedCLIParser == "plus-minus",
+	})
+
+	type paramDeclaration struct {
+		declaringScopeIndex int
+		paramName           string
+		primaryParam        *FunctionParameter
+		isRequired          bool
+	}
+
+	var decls []*paramDeclaration
+
+	for i, scope := range scopes {
+		for _, p := range scope.params {
+			if p.IsPositional || p.HasGenerator() || p.HasConstructor() || p.IsUnmatchedArgv {
+				continue
+			}
+
+			isInherited := p.Inherited || (p.DeclaredIn != "" && p.DeclaredIn != scope.cmdName)
+			if isInherited {
+				targetName := p.Name
+				if p.InheritedFrom != "" {
+					targetName = p.InheritedFrom
+				}
+				var matched *paramDeclaration
+				for idx := len(decls) - 1; idx >= 0; idx-- {
+					d := decls[idx]
+					if d.declaringScopeIndex < i {
+						if p.DeclaredIn != "" && scopes[d.declaringScopeIndex].cmdName == p.DeclaredIn && d.paramName == targetName {
+							matched = d
+							break
+						} else if p.DeclaredIn == "" && d.paramName == targetName {
+							matched = d
+							break
+						}
+					}
+				}
+				if matched != nil {
+					if p.Required {
+						matched.isRequired = true
+					}
+					continue
+				}
+			}
+
+			decls = append(decls, &paramDeclaration{
+				declaringScopeIndex: i,
+				paramName:           p.Name,
+				primaryParam:        p,
+				isRequired:          p.Required,
+			})
+		}
+	}
+
+	var result []*PathRequiredFlag
+	for _, decl := range decls {
+		if !decl.isRequired {
+			continue
+		}
+
+		var satisfiers []RequiredFlagSatisfier
+		satisfiers = append(satisfiers, RequiredFlagSatisfier{
+			Accessor: scopes[decl.declaringScopeIndex].accessor,
+			FlagKey:  decl.paramName,
+		})
+
+		for k := decl.declaringScopeIndex + 1; k < len(scopes); k++ {
+			scope := scopes[k]
+			shadowed := false
+			for _, pk := range scope.params {
+				if pk.IsPositional || pk.HasGenerator() || pk.HasConstructor() || pk.IsUnmatchedArgv {
+					continue
+				}
+				pkInherited := pk.Inherited || (pk.DeclaredIn != "" && pk.DeclaredIn != scope.cmdName)
+				if !pkInherited && pk.Name == decl.paramName {
+					shadowed = true
+					break
+				}
+			}
+			if shadowed {
+				break
+			}
+
+			explicitlyInherited := false
+			for _, pk := range scope.params {
+				if pk.IsPositional || pk.HasGenerator() || pk.HasConstructor() || pk.IsUnmatchedArgv {
+					continue
+				}
+				pkInherited := pk.Inherited || (pk.DeclaredIn != "" && pk.DeclaredIn != scope.cmdName)
+				if pkInherited {
+					matches := false
+					if pk.DeclaredIn != "" && pk.DeclaredIn == scopes[decl.declaringScopeIndex].cmdName {
+						if pk.InheritedFrom != "" && pk.InheritedFrom == decl.paramName {
+							matches = true
+						} else if pk.InheritedFrom == "" && pk.Name == decl.paramName {
+							matches = true
+						}
+					} else if pk.InheritedFrom != "" && pk.InheritedFrom == decl.paramName {
+						matches = true
+					} else if pk.InheritedFrom == "" && pk.Name == decl.paramName {
+						matches = true
+					}
+					if matches {
+						explicitlyInherited = true
+						satisfiers = append(satisfiers, RequiredFlagSatisfier{
+							Accessor: scope.accessor,
+							FlagKey:  pk.Name,
+						})
+						break
+					}
+				}
+			}
+
+			if explicitlyInherited {
+				continue
+			}
+
+			if scope.isPlusMinus {
+				satisfiers = append(satisfiers, RequiredFlagSatisfier{
+					Accessor: scope.accessor,
+					FlagKey:  decl.paramName,
+				})
+			}
+		}
+
+		result = append(result, &PathRequiredFlag{
+			FunctionParameter: decl.primaryParam,
+			DeclaringCommand:  scopes[decl.declaringScopeIndex].cmdName,
+			Satisfiers:        satisfiers,
+		})
+	}
+
+	return result
+}
+
+// HasPathRequiredFlags reports whether there are required flags across the path.
+func (sc *SubCommand) HasPathRequiredFlags() bool {
+	return len(sc.PathRequiredFlags()) > 0
+}
+
+// ParentAncestors returns the subcommand's ancestors ordered from top-most child
+// of the root command down to sc.Parent.
+func (sc *SubCommand) ParentAncestors() []*SubCommand {
+	if sc == nil || sc.Parent == nil {
+		return nil
+	}
+	var chain []*SubCommand
+	for curr := sc.Parent; curr != nil; curr = curr.Parent {
+		chain = append(chain, curr)
+	}
+	for i, j := 0, len(chain)-1; i < j; i, j = i+1, j-1 {
+		chain[i], chain[j] = chain[j], chain[i]
+	}
+	return chain
 }
 
 func (sc *SubCommand) ResolveInheritance() {
@@ -1115,6 +2229,259 @@ func (cmd *Command) ResolveInheritance() {
 	}
 }
 
+func (sc *SubCommand) HierarchyInitializers() []*InitializerConfig {
+	var inits []*InitializerConfig
+	if sc.Command != nil {
+		inits = append(inits, sc.Command.Initializers...)
+	}
+	var ancestors []*SubCommand
+	for curr := sc.Parent; curr != nil; curr = curr.Parent {
+		ancestors = append(ancestors, curr)
+	}
+	for i := len(ancestors) - 1; i >= 0; i-- {
+		inits = append(inits, ancestors[i].Initializers...)
+	}
+	inits = append(inits, sc.Initializers...)
+	return inits
+}
+
+func (cmd *Command) HierarchyInitializers() []*InitializerConfig {
+	return cmd.Initializers
+}
+
+// HasLifecycle reports whether any command in the tree uses shared providers, initializers, or execution steps.
+func (cmd *Command) HasLifecycle() bool {
+	if len(cmd.Initializers) > 0 || len(cmd.SharedProviders) > 0 || len(cmd.ExecutionSteps) > 0 {
+		return true
+	}
+	for _, sc := range cmd.SubCommands {
+		if sc.HasLifecycle() {
+			return true
+		}
+	}
+	return false
+}
+
+func (sc *SubCommand) HasLifecycle() bool {
+	if len(sc.Initializers) > 0 || len(sc.SharedProviders) > 0 || len(sc.ExecutionSteps) > 0 {
+		return true
+	}
+	for _, child := range sc.SubCommands {
+		if child.HasLifecycle() {
+			return true
+		}
+	}
+	return false
+}
+
+// RootHasLifecycle reports whether the owning command tree uses shared lifecycle cleanup.
+func (cmd *Command) RootHasLifecycle() bool {
+	return cmd.HasLifecycle()
+}
+
+// RootHasLifecycle reports whether the owning command tree uses shared lifecycle cleanup.
+func (sc *SubCommand) RootHasLifecycle() bool {
+	return sc.Command != nil && sc.Command.HasLifecycle()
+}
+
+func (cmd *Command) FindParameter(name string) *FunctionParameter {
+	for _, p := range cmd.Parameters {
+		if p.Name == name {
+			return p
+		}
+	}
+	return nil
+}
+
+func (sc *SubCommand) FindParameter(name string) *FunctionParameter {
+	for _, p := range sc.AllParameters() {
+		if p.Name == name {
+			return p
+		}
+	}
+	return nil
+}
+
+func (cmd *Command) ResolveSharedProviders() error {
+	return cmd.ResolveDependencies()
+}
+
+func (cmd *Command) allocateSharedProviderNames() {
+	var resetSub func(sc *SubCommand)
+	resetSub = func(sc *SubCommand) {
+		for _, sp := range sc.SharedProviders {
+			sp.AllocatedMethodName = ""
+			sp.AllocatedOnceFieldName = ""
+			sp.AllocatedValueFieldName = ""
+			sp.AllocatedErrorFieldName = ""
+		}
+		for _, child := range sc.SubCommands {
+			resetSub(child)
+		}
+	}
+	for _, sp := range cmd.SharedProviders {
+		sp.AllocatedMethodName = ""
+		sp.AllocatedOnceFieldName = ""
+		sp.AllocatedValueFieldName = ""
+		sp.AllocatedErrorFieldName = ""
+	}
+	for _, sc := range cmd.SubCommands {
+		resetSub(sc)
+	}
+
+	builtIns := map[string]bool{
+		"Execute": true, "Usage": true, "UsageRecursive": true,
+		"usageError": true, "commandPath": true, "commitAll": true, "hasSeenFlag": true,
+		"Flags": true, "SubCommands": true, "CommandAction": true,
+		"plusMinusCommit": true, "seenFlags": true,
+		"FlagSet": true, "Commands": true, "Version": true, "Commit": true, "Date": true,
+		"Stdin": true, "Stdout": true, "Stderr": true,
+		"cleanups": true, "cleanupMu": true, "resets": true,
+		"registerCleanup": true, "registerReset": true,
+		"outputStdout": true, "outputStderr": true, "inputStdin": true,
+		"NewVersionCmd": true,
+		// Embedded *flag.FlagSet methods on RootCmd
+		"Arg": true, "Args": true, "Bool": true, "BoolFunc": true, "BoolVar": true,
+		"Duration": true, "DurationVar": true, "ErrorHandling": true,
+		"Float64": true, "Float64Var": true, "Func": true, "Init": true,
+		"Int": true, "Int64": true, "Int64Var": true, "IntVar": true,
+		"Lookup": true, "NArg": true, "NFlag": true, "Name": true, "Output": true,
+		"Parse": true, "Parsed": true, "PrintDefaults": true, "Set": true, "SetOutput": true,
+		"String": true, "StringVar": true, "TextVar": true,
+		"Uint": true, "Uint64": true, "Uint64Var": true, "UintVar": true,
+		"Var": true, "Visit": true, "VisitAll": true,
+	}
+
+	var collectSubtreeNames func(sc *SubCommand, dst map[string]bool)
+	collectSubtreeNames = func(sc *SubCommand, dst map[string]bool) {
+		for _, p := range sc.Parameters {
+			dst[p.Name] = true
+			dst[p.ValueFieldName()] = true
+		}
+		if sc.ConstructorMethodName != "" {
+			dst[sc.ConstructorMethodName] = true
+		}
+		for _, child := range sc.SubCommands {
+			collectSubtreeNames(child, dst)
+		}
+	}
+
+	copySet := func(src map[string]bool) map[string]bool {
+		dst := make(map[string]bool, len(src))
+		for k, v := range src {
+			dst[k] = v
+		}
+		return dst
+	}
+
+	allocateHost := func(providers []*SharedProviderConfig, hostMembers, subtreeMethodBlockers map[string]bool) {
+		for _, sp := range providers {
+			nameBase := sp.Name
+			if nameBase == "" && sp.Func != nil {
+				nameBase = deriveDefaultProviderName(sp.Func.FunctionName, sp.Func.CommandPackageName)
+			}
+			baseMethod := toPascalCase(nameBase)
+			if baseMethod == "" {
+				baseMethod = "Resource"
+			}
+			methodName := pickUniqueName(baseMethod, []string{"Provide" + baseMethod}, baseMethod, hostMembers, subtreeMethodBlockers)
+			if methodName != toPascalCase(sp.Name) {
+				sp.AllocatedMethodName = methodName
+			}
+			hostMembers[methodName] = true
+			subtreeMethodBlockers[methodName] = true
+
+			baseField := toCamelCase(nameBase)
+			if baseField == "" {
+				baseField = "resource"
+			}
+			valField := pickUniqueName(baseField, []string{baseField + "Value"}, baseField, hostMembers)
+			if valField != toCamelCase(sp.Name) {
+				sp.AllocatedValueFieldName = valField
+			}
+			hostMembers[valField] = true
+
+			onceField := pickUniqueName(baseField+"Once", nil, baseField+"Once", hostMembers)
+			if onceField != toCamelCase(sp.Name)+"Once" {
+				sp.AllocatedOnceFieldName = onceField
+			}
+			hostMembers[onceField] = true
+
+			errField := pickUniqueName(baseField+"Err", nil, baseField+"Err", hostMembers)
+			if errField != toCamelCase(sp.Name)+"Err" {
+				sp.AllocatedErrorFieldName = errField
+			}
+			hostMembers[errField] = true
+		}
+	}
+
+	rootMembers := copySet(builtIns)
+	rootMethodBlockers := copySet(builtIns)
+	rootAncestorParams := make(map[string]bool)
+	for _, p := range cmd.Parameters {
+		rootMembers[p.Name] = true
+		rootMethodBlockers[p.Name] = true
+		rootAncestorParams[p.Name] = true
+	}
+	for _, sc := range cmd.SubCommands {
+		if sc.ConstructorMethodName != "" {
+			rootMembers[sc.ConstructorMethodName] = true
+			rootMethodBlockers[sc.ConstructorMethodName] = true
+		}
+		collectSubtreeNames(sc, rootMethodBlockers)
+	}
+	allocateHost(cmd.SharedProviders, rootMembers, rootMethodBlockers)
+
+	var visitSub func(sc *SubCommand, ancestorMethods, ancestorParams map[string]bool)
+	visitSub = func(sc *SubCommand, ancestorMethods, ancestorParams map[string]bool) {
+		members := copySet(builtIns)
+		for k := range ancestorMethods {
+			members[k] = true
+		}
+		for k := range ancestorParams {
+			members[k] = true
+		}
+		if sc.Parent != nil && sc.Parent.SubCommandStructName != "" {
+			members[sc.Parent.SubCommandStructName] = true
+		} else {
+			members["RootCmd"] = true
+		}
+		methodBlockers := copySet(members)
+		nextAncestorParams := copySet(ancestorParams)
+		for _, p := range sc.Parameters {
+			methodBlockers[p.Name] = true
+			methodBlockers[p.ValueFieldName()] = true
+			if !p.Inherited {
+				members[p.Name] = true
+				nextAncestorParams[p.Name] = true
+			}
+		}
+		for _, child := range sc.SubCommands {
+			if child.ConstructorMethodName != "" {
+				members[child.ConstructorMethodName] = true
+				methodBlockers[child.ConstructorMethodName] = true
+			}
+			collectSubtreeNames(child, methodBlockers)
+		}
+		allocateHost(sc.SharedProviders, members, methodBlockers)
+		nextAncestorMethods := copySet(ancestorMethods)
+		for _, sp := range sc.SharedProviders {
+			nextAncestorMethods[sp.MethodName()] = true
+		}
+		for _, child := range sc.SubCommands {
+			visitSub(child, nextAncestorMethods, nextAncestorParams)
+		}
+	}
+
+	rootAncestorMethods := copySet(builtIns)
+	for _, sp := range cmd.SharedProviders {
+		rootAncestorMethods[sp.MethodName()] = true
+	}
+	for _, sc := range cmd.SubCommands {
+		visitSub(sc, rootAncestorMethods, rootAncestorParams)
+	}
+}
+
 func (sc *SubCommand) AllParameters() []*FunctionParameter {
 	var params []*FunctionParameter
 	seen := make(map[string]bool)
@@ -1157,10 +2524,43 @@ func (sc *SubCommand) ParameterGroups() []ParameterGroup {
 	allParams := sc.AllParameters()
 	grouped := make(map[string][]*FunctionParameter)
 	for _, p := range allParams {
-		if p.IsPositional || p.HasGenerator() || p.HasConstructor() {
+		if p.IsPositional || p.HasGenerator() || p.HasConstructor() || p.IsUnmatchedArgv {
 			continue
 		}
 		grouped[p.DeclaredIn] = append(grouped[p.DeclaredIn], p)
+	}
+
+	if len(sc.SubCommands) == 0 && sc.HasAction() {
+		leafName := sc.SubCommandName
+		if leafName == "" && sc.MainCmdName != "" {
+			leafName = sc.MainCmdName
+		}
+		hasHelp := false
+		for _, p := range allParams {
+			if p.IsPositional || p.HasGenerator() || p.HasConstructor() {
+				continue
+			}
+			if p.Name == "help" || p.Name == "h" {
+				hasHelp = true
+				break
+			}
+			for _, a := range p.FlagAliases {
+				if a == "help" || a == "h" {
+					hasHelp = true
+					break
+				}
+			}
+		}
+		if !hasHelp {
+			helpParam := &FunctionParameter{
+				Name:        "help",
+				Type:        "bool",
+				FlagAliases: []string{"h", "help"},
+				Description: "Print this help message",
+				DeclaredIn:  leafName,
+			}
+			grouped[leafName] = append(grouped[leafName], helpParam)
+		}
 	}
 
 	var groups []ParameterGroup
@@ -1174,7 +2574,7 @@ func (sc *SubCommand) ParameterGroups() []ParameterGroup {
 	}
 
 	// Add root command (SubCommand.Command)
-	if sc.Command != nil {
+	if sc.MainCmdName != "" {
 		name := sc.MainCmdName
 		if params, ok := grouped[name]; ok {
 			groups = append(groups, ParameterGroup{
@@ -1189,6 +2589,9 @@ func (sc *SubCommand) ParameterGroups() []ParameterGroup {
 	for i := len(stack) - 1; i >= 0; i-- {
 		cmd := stack[i]
 		name := cmd.SubCommandName
+		if name == "" {
+			continue
+		}
 		if params, ok := grouped[name]; ok {
 			groups = append(groups, ParameterGroup{
 				CommandName: name,
@@ -1208,6 +2611,9 @@ func (sc *SubCommand) ParameterGroups() []ParameterGroup {
 	for _, name := range keys {
 		params := grouped[name]
 		if name == "" {
+			name = sc.MainCmdName
+		}
+		if name == "" {
 			name = "unknown"
 		}
 		groups = append(groups, ParameterGroup{
@@ -1222,7 +2628,7 @@ func (sc *SubCommand) ParameterGroups() []ParameterGroup {
 func appendFlagsUsage(parts *[]string, params []*FunctionParameter) {
 	hasFlags := false
 	for _, p := range params {
-		if !p.IsPositional && !p.HasGenerator() && !p.HasConstructor() {
+		if !p.IsPositional && !p.HasGenerator() && !p.HasConstructor() && !p.IsUnmatchedArgv {
 			hasFlags = true
 			break
 		}
@@ -1281,7 +2687,7 @@ func (p *FunctionParameter) PositionalString() string {
 	if p.IsVarArg {
 		return fmt.Sprintf("[%s...]", p.Name)
 	}
-	if p.HasDefaultValue {
+	if p.HasDefaultValue || p.Optional {
 		return fmt.Sprintf("[%s]", p.Name)
 	}
 	return fmt.Sprintf("<%s>", p.Name)
@@ -1303,7 +2709,7 @@ func (sc *SubCommand) MaxPositionalLength() int {
 func (sc *SubCommand) MaxDefaultLength() int {
 	max := 0
 	for _, p := range sc.AllParameters() {
-		if p.IsPositional || p.HasGenerator() || p.HasConstructor() {
+		if p.IsPositional || p.HasGenerator() || p.HasConstructor() || p.IsUnmatchedArgv {
 			continue
 		}
 		l := displayWidth(p.DefaultString())
@@ -1319,7 +2725,7 @@ func (sc *SubCommand) MaxDefaultLength() int {
 func (sc *SubCommand) MaxUsageDefaultLength() int {
 	max := 0
 	for _, p := range sc.AllParameters() {
-		if p.IsPositional || p.HasGenerator() {
+		if p.IsPositional || p.HasGenerator() || p.HasConstructor() || p.IsUnmatchedArgv {
 			continue
 		}
 		l := len(p.UsageDefaultString())
@@ -1331,7 +2737,11 @@ func (sc *SubCommand) MaxUsageDefaultLength() int {
 }
 
 func (p *FunctionParameter) HasGenerator() bool {
-	return p.Generator.Type == SourceTypeGenerator
+	return p.Generator.Type == SourceTypeGenerator || p.IsFlagPresence() || p.SharedProvider != nil
+}
+
+func (p *FunctionParameter) IsFlagPresence() bool {
+	return p.Generator.Type == SourceTypeFlagPresence
 }
 
 // HasConstructor reports whether this value is supplied to the generated root
@@ -1341,11 +2751,59 @@ func (p *FunctionParameter) HasConstructor() bool {
 }
 
 func (p *FunctionParameter) GeneratorCall() string {
+	return p.GeneratorCallFor("", false)
+}
+
+// GeneratorCallFor renders a provider invocation using fields owned by receiver.
+// Validation resolves and orders Inputs before templates use this method.
+func (p *FunctionParameter) GeneratorCallFor(receiver string, fields bool) string {
 	if p.Generator.Func != nil && p.Generator.Func.FunctionName != "" {
-		if p.Generator.Func.CommandPackageName != "" {
-			return fmt.Sprintf("%s.%s()", p.Generator.Func.CommandPackageName, p.Generator.Func.FunctionName)
+		args := make([]string, 0, len(p.Generator.Inputs))
+		for _, input := range p.Generator.Inputs {
+			if fields && receiver != "" {
+				args = append(args, receiver+"."+input)
+			} else {
+				args = append(args, input)
+			}
 		}
-		return fmt.Sprintf("%s()", p.Generator.Func.FunctionName)
+		argumentList := strings.Join(args, ", ")
+		if p.Generator.Func.CommandPackageName != "" {
+			return fmt.Sprintf("%s.%s(%s)", p.Generator.Func.CommandPackageName, p.Generator.Func.FunctionName, argumentList)
+		}
+		return fmt.Sprintf("%s(%s)", p.Generator.Func.FunctionName, argumentList)
 	}
 	return ""
+}
+
+// OrderedGenerators returns provider-backed local parameters in deterministic
+// dependency order. Command validation must be called first.
+func OrderedGenerators(params []*FunctionParameter) []*FunctionParameter {
+	byName := make(map[string]*FunctionParameter)
+	for _, param := range params {
+		if param.Generator.Type == SourceTypeGenerator && !param.Inherited && param.SharedProvider == nil {
+			byName[param.Name] = param
+		}
+	}
+	state := make(map[string]uint8)
+	var ordered []*FunctionParameter
+	var visit func(*FunctionParameter)
+	visit = func(param *FunctionParameter) {
+		if state[param.Name] == 2 {
+			return
+		}
+		state[param.Name] = 1
+		for _, input := range param.Generator.Inputs {
+			if dependency := byName[input]; dependency != nil {
+				visit(dependency)
+			}
+		}
+		state[param.Name] = 2
+		ordered = append(ordered, param)
+	}
+	for _, param := range params {
+		if param.Generator.Type == SourceTypeGenerator && !param.Inherited && param.SharedProvider == nil {
+			visit(param)
+		}
+	}
+	return ordered
 }
