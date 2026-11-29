@@ -81,6 +81,8 @@ type DependencyInput struct {
 	Provider       *SharedProviderConfig
 	LazyCallable   bool
 	LazyReturnsErr bool
+	AggregateMixed bool
+	ExpandMixed    bool
 }
 
 // ExecutionStepKind identifies one mandatory step executed before a command action.
@@ -127,6 +129,9 @@ func (es *ExecutionStep) CallFor(receiver string) string {
 		expr := in.ParamExpr
 		if expr == "" {
 			expr = in.ParamName
+		}
+		if in.ExpandMixed {
+			expr += "..."
 		}
 		if receiver != "" {
 			args = append(args, receiver+"."+expr)
@@ -1055,6 +1060,9 @@ func (r *depResolver) resolveFunctionInputs(
 			if err != nil {
 				return nil, err
 			}
+			if in.ExpandMixed && idx != len(explicitInputs)-1 {
+				return nil, declErr(filename, line, execScope, "requirement %s must bind mixed variadic flag %s as its final input", formatFuncRefName(fnRef), rawName)
+			}
 			inputs = append(inputs, in)
 		}
 		return inputs, nil
@@ -1067,7 +1075,9 @@ func (r *depResolver) resolveFunctionInputs(
 	inputs := make([]DependencyInput, 0, len(sigParams))
 	for _, sp := range sigParams {
 		if sp.IsVariadic {
-			continue
+			if _, source := r.findNearestParam(execScope, sp.Name); source == nil || !source.MixedFlag {
+				continue
+			}
 		}
 		in, err := r.resolveImplicitInput(execScope, declOwner, fnRef, sp, stack, recordDemander, filename, line)
 		if err != nil {
@@ -1119,6 +1129,9 @@ func (r *depResolver) resolveExplicitInput(
 		if !param.HasExplicitCLISpec && !param.IsBuiltinCLIType() && !param.HasConstructor() && !param.IsFlagPresence() && !param.IsUnmatchedArgv {
 			return DependencyInput{}, declErr(filename, line, execScope, "requirement %s argument %q references unbound dependency parameter %q (%s)", formatFuncRefName(fnRef), argName, param.Name, param.Type)
 		}
+		if param.MixedFlag && expectedSig != nil {
+			return resolveMixedDependencyInput(ownerScope, param, *expectedSig, filename, line, execScope)
+		}
 		paramType := paramCanonicalType(param)
 		if expectedSig != nil && expectedSig.CanonicalTypeKey != "" && paramType != "" && paramType != expectedSig.CanonicalTypeKey {
 			return DependencyInput{}, declErr(filename, line, execScope, "requirement %s argument %q expects type %s, got parameter type %s", formatFuncRefName(fnRef), argName, expectedSig.Type, param.Type)
@@ -1149,6 +1162,20 @@ func (r *depResolver) resolveExplicitInput(
 	return DependencyInput{}, declErr(filename, line, execScope, "%q references unknown parameter %q", label, argName)
 }
 
+func resolveMixedDependencyInput(owner *depScope, param *FunctionParameter, sig ResolvedParamSpec, filename string, line int, scope *depScope) (DependencyInput, error) {
+	mode, err := param.MixedProviderBinding(sig)
+	if err != nil {
+		return DependencyInput{}, declErr(filename, line, scope, "%v", err)
+	}
+	return DependencyInput{
+		Kind:           DependencyInputParam,
+		ParamName:      param.Name,
+		ParamOwnerPath: owner.pathKey,
+		AggregateMixed: mode.Aggregate,
+		ExpandMixed:    mode.Expand,
+	}, nil
+}
+
 func (r *depResolver) resolveImplicitInput(
 	execScope *depScope,
 	declOwner *depScope,
@@ -1159,6 +1186,9 @@ func (r *depResolver) resolveImplicitInput(
 	filename string,
 	line int,
 ) (DependencyInput, error) {
+	if owner, source := r.findNearestParam(execScope, sigParam.Name); source != nil && source.MixedFlag {
+		return resolveMixedDependencyInput(owner, source, sigParam, filename, line, execScope)
+	}
 	targetType := sigParam.CanonicalTypeKey
 	if sigParam.IsCallable {
 		targetType = sigParam.CallableReturnTypeKey
@@ -1335,6 +1365,8 @@ func (r *depResolver) promoteLocalGenerator(scope *depScope, param *FunctionPara
 		hasExplicitName:  true,
 		explicitInputs:   param.Generator.Inputs,
 		hasExplicitArgs:  len(param.Generator.Inputs) > 0,
+		signatureParams:  param.Generator.SignatureParams,
+		signatureKnown:   param.Generator.SignatureParams != nil,
 		returnType:       param.Type,
 		canonicalTypeKey: param.CanonicalTypeKey,
 		typeImportPath:   param.TypeImportPath,
@@ -2014,7 +2046,7 @@ func (r *depResolver) populateParamAccessors() {
 				continue
 			}
 			owner := r.scopeByPathKey(rp.sp.ResolvedInputs[i].ParamOwnerPath)
-			rp.sp.ResolvedInputs[i].ParamExpr = computeParamExpr(host, owner, rp.sp.ResolvedInputs[i].ParamName)
+			rp.sp.ResolvedInputs[i].ParamExpr = computeInputExpr(host, owner, rp.sp.ResolvedInputs[i])
 		}
 	}
 
@@ -2031,10 +2063,18 @@ func (r *depResolver) populateParamAccessors() {
 					continue
 				}
 				owner := r.scopeByPathKey(step.Inputs[i].ParamOwnerPath)
-				step.Inputs[i].ParamExpr = computeParamExpr(s, owner, step.Inputs[i].ParamName)
+				step.Inputs[i].ParamExpr = computeInputExpr(s, owner, step.Inputs[i])
 			}
 		}
 	}
+}
+
+func computeInputExpr(from, owner *depScope, in DependencyInput) string {
+	expr := computeParamExpr(from, owner, in.ParamName)
+	if in.AggregateMixed {
+		expr = strings.TrimSuffix(expr, in.ParamName) + MixedAggregateField(in.ParamName)
+	}
+	return expr
 }
 
 func computeParamExpr(fromScope, ownerScope *depScope, paramName string) string {
@@ -2153,6 +2193,12 @@ func formatInputsIdentity(inputs []DependencyInput) string {
 	for i, in := range inputs {
 		if in.Kind == DependencyInputParam {
 			parts[i] = "param:" + in.ParamOwnerPath + ":" + in.ParamName
+			if in.AggregateMixed {
+				parts[i] += ":slice"
+			}
+			if in.ExpandMixed {
+				parts[i] += ":variadic"
+			}
 		} else if in.Provider != nil {
 			parts[i] = fmt.Sprintf("node:%s:lazy=%t", in.Provider.IdentityKey, in.LazyCallable)
 		}

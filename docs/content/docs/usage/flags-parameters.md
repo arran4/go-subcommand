@@ -85,4 +85,6 @@ Use `(default: ...)` for explicit defaults. Do not assume a variadic declaration
 
 Common types include strings, booleans, integers, floats, durations, pointers, repeated slices, and typed I/O interfaces. For `io.Reader` and `io.Writer`, only `-` borrows the corresponding invocation stream; other values are filenames. See [I/O examples](../examples/#file-and-stream-arguments). GNU is the default CLI parser; [plus/minus](../../advanced/plus-minus-parser/) and Go-flag have distinct token rules.
 
+A final `...any` tail can also bind [mixed typed arguments](../mixed-arguments/).
+
 See [feature versions](../feature-versions/) and the [full syntax reference](https://github.com/arran4/go-subcommand/blob/main/README.md#comment-syntax-guide).

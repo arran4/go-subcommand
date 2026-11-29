@@ -10,7 +10,8 @@ weight: 2
 | [v0.0.32](https://github.com/arran4/go-subcommand/releases/tag/v0.0.32) | 1.26.0 | 1.22 |
 | [v0.0.33](https://github.com/arran4/go-subcommand/releases/tag/v0.0.33) | 1.26.0 | 1.22 |
 | [v0.0.34](https://github.com/arran4/go-subcommand/releases/tag/v0.0.34) | 1.26.0 | 1.22 |
-| Unreleased structural dispatch | 1.26.0 | 1.22 (compiled and executed with 1.22.12) |
+| [v0.0.35](https://github.com/arran4/go-subcommand/releases/tag/v0.0.35) | 1.26.0 | 1.22 (includes structural dispatch) |
+| Unreleased mixed typed arguments | 1.26.0 | 1.22 (compiled and executed with 1.22.12) |
 
 The generator column is the Go directive of each tagged module. Go 1.22 is the supported generated-code floor, not a claim that every feature and every compiler combination has been tested. Representative generated applications in these release series are compiled and executed with Go 1.22.12. The generator also has older source-compatibility branches, but targets below Go 1.22 are outside the maintained floor.
 
@@ -19,7 +20,7 @@ The generator column is the Go directive of each tagged module. Go 1.22 is the s
 Run the generator independently rather than requiring it in the application module solely to pin tooling:
 
 ```sh
-go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.34 generate --emit-go-generate=false
+go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.35 generate --emit-go-generate=false
 go test ./...
 ```
 

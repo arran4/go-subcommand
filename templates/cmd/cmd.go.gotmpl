@@ -26,6 +26,9 @@ type {{.SubCommandStructName}} struct {
 	{{- range .Parameters}}
 	{{- if not .Inherited}}
 	{{.Name}} {{if .IsVarArg}}[]{{end}}{{.GeneratedType}}
+	{{- if .MixedAggregate }}
+	{{.MixedAggregateField}} []{{.GeneratedType}}
+	{{- end }}
 	{{- end}}
 	{{- end}}
 	SubCommands map[string]func() Cmd
@@ -144,6 +147,7 @@ func (c *{{.SubCommandStructName}}) UsageRecursive() {
 }
 
 func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
+	{{- template "mixed_execute_entry" . }}
 	{{- $hasFileExec := false }}
 	{{- range .Parameters }}
 	{{- if or .IsWriter .IsReader (and .HasGenerator (not .IsFlagPresence)) }}
@@ -157,7 +161,7 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 	{{- end }}
 	{{- end }}
 	{{- end }}
-	{{- if $hasFileExec }}
+	{{- if or $hasFileExec .MixedMode }}
 	var cleanups []func() error
 	defer func() {
 		for i := len(cleanups) - 1; i >= 0; i-- {
@@ -180,6 +184,7 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 	{{- if $hasStagedFlags }}
 	var stagedIO []func() error
 	{{- end }}
+	{{- template "mixed_parser_start" . }}
 	{{- if eq .ResolvedCLIParser "gnu" }}
 	{{- template "cli_parser_gnu" . }}
 	{{- else if eq .ResolvedCLIParser "go-flag" }}
@@ -255,15 +260,23 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 		return nil
 	}
 
-{{- template "positional_args_parsing" .Parameters }}
+
+	{{- if .MixedMode }}
+	}
+	{{- end }}
+{{- template "positional_args_parsing" .OrdinaryPositionalParams }}
  {{- if and .Separated .SubCommandFunctionName}}
  {{dispatchLocalName . "dispatcher"}}, {{dispatchLocalName . "ok"}} := c.RootCmd.{{.Command.DispatcherFieldName}}.(interface { {{.DispatchMethod}}{{dispatchSignature .}} })
  if !{{dispatchLocalName . "ok"}} { return &ErrDispatcherMethodNotImplemented{Command: "{{.ActionCanonicalPath}}", Method: "{{.DispatchMethod}}"} }
  {{- end}}
+	{{- template "mixed_commit" . }}
 
 	{{- if .HasPlusMinusInHierarchy }}
 	if err := c.commitAll(); err != nil {
 		return err
+	}
+	{{- end }}
+	{{- if .MixedMode }}
 	}
 	{{- end }}
 	{{- if $hasStagedFlags }}
@@ -274,6 +287,10 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 	}
 	{{- end }}
 
+
+	{{- if .MixedMode }}
+	if plan == nil {
+	{{- end }}
 	{{if .SubCommandFunctionName}}
 	{{- range $param := .Parameters }}
 	{{- if and (not $param.IsPositional) (not $param.HasGenerator) (not $param.HasConstructor) (not $param.Inherited) (or $param.IsWriter $param.IsReader) $param.HasDefaultValue (not $param.IsSlice) }}
@@ -282,6 +299,9 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 		{{- template "acquire_io" (list $param (printf "%q" $default)) }}
 	}
 	{{- end }}
+	{{- end }}
+	{{- if .MixedMode }}
+	}
 	{{- end }}
 	{{- range .Parameters }}
 	{{- if .IsFlagPresence }}
@@ -399,7 +419,7 @@ func (c *{{if .Parent}}{{.Parent.SubCommandStructName}}{{else}}RootCmd{{end}}) {
 	{{if and .SubCommandFunctionName (not .Separated)}}
 	v.CommandAction = func(c *{{.SubCommandStructName}}) error {
 		{{if .ReturnsError}}
-    err := {{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .SubCommandPackageName (ne .SubCommandPackageName "main")}}{{.SubCommandPackageName}}.{{end}}{{.SubCommandFunctionName}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
+    err := {{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .SubCommandPackageName (ne .SubCommandPackageName "main")}}{{.SubCommandPackageName}}.{{end}}{{.SubCommandFunctionName}}({{range $i, $p := .ActionParameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
 		if err != nil {
 			var exitCode *cmd.ErrExitCode
 			if errors.As(err, &exitCode) { return err }
@@ -415,7 +435,7 @@ func (c *{{if .Parent}}{{.Parent.SubCommandStructName}}{{else}}RootCmd{{end}}) {
       return fmt.Errorf("{{.SubCommandName | lower}} failed: %w", err)
 		}
 		{{else}}
-		{{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .SubCommandPackageName (ne .SubCommandPackageName "main")}}{{.SubCommandPackageName}}.{{end}}{{.SubCommandFunctionName}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
+		{{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .SubCommandPackageName (ne .SubCommandPackageName "main")}}{{.SubCommandPackageName}}.{{end}}{{.SubCommandFunctionName}}({{range $i, $p := .ActionParameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
 		{{end -}}
 		return nil
 	}
@@ -543,3 +563,4 @@ func (c *{{if .Parent}}{{.Parent.SubCommandStructName}}{{else}}RootCmd{{end}}) {
 	}
 	return v
 }
+{{- template "mixed_methods" . }}

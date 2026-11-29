@@ -1,0 +1,223 @@
+{{- define "mixed_execute_entry" }}
+	{{- if .MixedTree }}
+	if plan := planMixed({{goString .MixedPath}}, args); plan != nil {
+		return c.dispatchMixed(plan)
+	}
+	{{- if .MixedMode }}
+	return c.execute(args, nil)
+}
+
+func (c *{{if .IsAppRoot}}RootCmd{{else}}{{.SubCommandStructName}}{{end}}) execute(args []string, plan *mixedPlan) (err error) {
+	{{- end }}
+	{{- end }}
+{{- end }}
+
+{{- define "mixed_parser_start" }}
+	{{- if .MixedMode }}
+	var remainingArgs []string
+	var seenFlags map[string]bool
+	_ = seenFlags
+	if plan != nil {
+		if plan.err != nil { return plan.err }
+		switch plan.special {
+		case "help", "usage":
+			c.Usage()
+			return nil
+		case "version":
+			fmt.Fprintf(c.outputStdout(), "Version: %s\nCommit: %s\nDate: %s\n", c.Version, c.Commit, c.Date)
+			return nil
+		}
+		remainingArgs = plan.positionals
+		seenFlags, err = plan.seenFlags()
+		if err != nil { return err }
+	} else {
+	{{- end }}
+{{- end }}
+
+{{- define "mixed_commit" }}
+	{{- if .MixedMode }}
+	if plan != nil {
+		owners := map[string]mixedBinder{
+			{{- range mixedOwners . }}
+			{{goString .Scope}}: c{{if .Accessor}}.{{.Accessor}}{{end}},
+			{{- end }}
+		}
+		tail, foreign, commits, bindErr := plan.bind(owners, &cleanups)
+		if bindErr != nil { return bindErr }
+		for _, owner := range owners { owner.resetMixed() }
+		_ = tail
+		_ = foreign
+		{{- range .Parameters }}
+		{{- if .MixedTail }}
+		c.{{.ValueFieldName}} = tail
+		{{- else if .TypedUnmatched }}
+		c.{{.ValueFieldName}} = foreign
+		{{- end }}
+		{{- end }}
+		for _, commit := range commits {
+			if err := commit(); err != nil { return err }
+		}
+	} else {
+	{{- end }}
+{{- end }}
+
+{{- define "mixed_methods" }}
+{{- if .MixedTree }}
+
+func (c *{{if .IsAppRoot}}RootCmd{{else}}{{.SubCommandStructName}}{{end}}) dispatchMixed(plan *mixedPlan) error {
+	if len(plan.route) != 0 {
+		next := plan.route[0]
+		plan.route = plan.route[1:]
+		return c.{{if .IsAppRoot}}Commands{{else}}SubCommands{{end}}[next]().(interface{ dispatchMixed(*mixedPlan) error }).dispatchMixed(plan)
+	}
+	{{- if .MixedMode }}
+	return c.execute(nil, plan)
+	{{- else }}
+	return fmt.Errorf("invalid mixed invocation for %s", plan.target)
+	{{- end }}
+}
+
+func (c *{{if .IsAppRoot}}RootCmd{{else}}{{.SubCommandStructName}}{{end}}) resetMixed() {
+	{{- range mixedLocalFlags .Parameters }}
+	{{- if .MixedFlag }}
+	{
+		var zero {{.GeneratedType}}
+		c.{{.ValueFieldName}} = zero
+		{{- if .MixedAggregate }}
+		c.{{.MixedAggregateField}} = nil
+		{{- end }}
+	}
+	{{- end }}
+	{{- end }}
+}
+
+func (c *{{if .IsAppRoot}}RootCmd{{else}}{{.SubCommandStructName}}{{end}}) bindMixed(event mixedEvent, invocationCleanups *[]func() error) (any, func() error, error) {
+	switch event.key.name {
+	{{- range mixedLocalFlags .Parameters }}
+	case {{goString .Name}}:
+		{{- if not .HasDefaultValue }}
+		if event.flag.Name == "" { return nil, nil, nil }
+		{{- end }}
+		{{- if or .IsWriter .IsReader }}
+		value := event.flag.Value
+		{{- if .HasDefaultValue }}
+		if event.flag.Name == "" { value = {{goString .Default}} }
+		{{- end }}
+		return nil, func() error {
+			cleanups := *invocationCleanups
+			defer func() { *invocationCleanups = cleanups }()
+			{{- template "acquire_io" (list . "value") }}
+			return nil
+		}, nil
+		{{- else }}
+		var value {{mixedElementType .}}
+		{{- if .HasDefaultValue }}
+		if event.flag.Name == "" {
+			{{- if .DefaultExpr }}
+			v := {{.Default}}
+			{{- template "mixed_cast_value" . }}
+			{{- else }}
+			event.flag.Value = {{goString .Default}}
+			event.flag.Assigned = true
+			{{- template "mixed_parse_value" . }}
+			{{- end }}
+		} else
+		{{- end }}
+		{
+			{{- if .OptionalValue }}
+			if !event.flag.Assigned && !event.flag.IsPlus {
+				{{- if eq .PointerDepth 2 }}
+				var pointer *{{.BaseType}}
+				value = &pointer
+				{{- else if .HasDefaultValue }}
+				event.flag.Value = {{goString .Default}}
+				{{- template "mixed_parse_value" . }}
+				{{- else if and .HasPointer (not .IsSlice) }}
+				var zero {{.BaseType}}
+				value = &zero
+				{{- end }}
+			} else
+			{{- end }}
+			{
+				{{- template "mixed_parse_value" . }}
+			}
+		}
+		return value, func() error {
+			{{- if .MixedAggregate }}
+			c.{{.MixedAggregateField}} = append(c.{{.MixedAggregateField}}, value)
+			{{- end }}
+			{{- if .IsSlice }}
+			c.{{.ValueFieldName}} = append(c.{{.ValueFieldName}}, value)
+			{{- else }}
+			c.{{.ValueFieldName}} = value
+			{{- end }}
+			return nil
+		}, nil
+		{{- end }}
+	{{- end }}
+	}
+	return nil, nil, fmt.Errorf("missing flag binding for %s", event.key.name)
+}
+{{- end }}
+{{- end }}
+
+{{- define "mixed_cast_value" }}
+	{{- if .HasPointer }}
+	converted := {{.CastCode "v"}}
+	{{- if eq .PointerDepth 2 }}
+	pointer := &converted
+	value = &pointer
+	{{- else }}
+	value = &converted
+	{{- end }}
+	{{- else }}
+	value = {{.CastCode "v"}}
+	{{- end }}
+{{- end }}
+
+{{- define "mixed_parse_value" }}
+	{{- if and .IsBool (not .OptionalValue) }}
+	if !event.flag.Assigned {
+		event.flag.Value = "true"
+		if event.flag.IsPlus { event.flag.Value = "false" }
+	}
+	{{- end }}
+	{{- if and (not .IsBool) .SupportsBarePlus }}
+	if event.flag.IsPlus && !event.flag.Assigned {
+		{{- if .PlusBare.Func }}
+		v, err := {{.BarePlusCall}}
+		if err != nil { return nil, nil, err }
+		{{- template "mixed_cast_value" . }}
+		{{- else if eq .PlusBare.Mode "zero" }}
+		var v {{.BaseType}}
+		{{- template "mixed_cast_value" . }}
+		{{- else if eq .PlusBare.Mode "reset" }}
+		{{- if .HasDefaultValue }}
+		return c.bindMixed(mixedEvent{key: event.key}, invocationCleanups)
+		{{- else }}
+		var v {{.BaseType}}
+		{{- template "mixed_cast_value" . }}
+		{{- end }}
+		{{- end }}
+	} else
+	{{- end }}
+	{
+		{{- if and .IsString (not .HasCustomParser) }}
+		v := event.flag.Value
+		{{- else }}
+		v, err := {{.ParserCall "event.flag.Value"}}
+		if err != nil { return nil, nil, err }
+		{{- end }}
+		{{- if .PlusValue.Func }}
+		if event.flag.IsPlus {
+			v, err := {{.ValuePlusCall (.CastCode "v")}}
+			if err != nil { return nil, nil, err }
+			{{- template "mixed_cast_value" . }}
+		} else {
+			{{- template "mixed_cast_value" . }}
+		}
+		{{- else }}
+		{{- template "mixed_cast_value" . }}
+		{{- end }}
+	}
+{{- end }}

@@ -110,6 +110,9 @@ type RootCmd struct {
 	{{.StderrFieldName}} io.Writer
 	{{- range .Parameters}}
 	{{.Name}} {{if .IsVarArg}}[]{{end}}{{.GeneratedType}}
+	{{- if .MixedAggregate }}
+	{{.MixedAggregateField}} []{{.GeneratedType}}
+	{{- end }}
 	{{- end}}
 	{{if not .Separated}}CommandAction func(c *RootCmd) error{{end}}
 	{{- if eq .ResolvedCLIParser "plus-minus" }}
@@ -303,7 +306,7 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	{{if and .FunctionName (not .Separated)}}
 	c.CommandAction = func(c *RootCmd) error {
 		{{if .ReturnsError}}
-    err := {{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .CommandPackageName (ne .CommandPackageName "main")}}{{.CommandPackageName}}.{{end}}{{.FunctionName}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.Name}}{{if $p.IsVarArg}}...{{end}}{{end}})
+    err := {{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .CommandPackageName (ne .CommandPackageName "main")}}{{.CommandPackageName}}.{{end}}{{.FunctionName}}({{range $i, $p := .ActionParameters}}{{if $i}}, {{end}}c.{{$p.Name}}{{if $p.IsVarArg}}...{{end}}{{end}})
     if err != nil {
 			var exitCode *cmd.ErrExitCode
 			if errors.As(err, &exitCode) { return err }
@@ -319,7 +322,7 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
       return fmt.Errorf("{{.MainCmdName | lower}} failed: %w", err)
     }
 		{{else}}
-		{{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .CommandPackageName (ne .CommandPackageName "main")}}{{.CommandPackageName}}.{{end}}{{.FunctionName}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.Name}}{{if $p.IsVarArg}}...{{end}}{{end}})
+		{{if and .CallPackage (ne .CallPackage "main")}}{{.CallPackage}}.{{else if and .ImportAlias (ne .ImportAlias "main")}}{{.ImportAlias}}.{{else if and .CommandPackageName (ne .CommandPackageName "main")}}{{.CommandPackageName}}.{{end}}{{.FunctionName}}({{range $i, $p := .ActionParameters}}{{if $i}}, {{end}}c.{{$p.Name}}{{if $p.IsVarArg}}...{{end}}{{end}})
 		{{end -}}
 		return nil
 	}
@@ -476,6 +479,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		c.resets = nil
 	}()
 	{{- end }}
+	{{- template "mixed_execute_entry" . }}
 	{{- $hasFile := false }}
 	{{- $needsRemainingArgs := false }}
 	{{- $hasStagedFlags := false }}
@@ -490,7 +494,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	{{- $hasStagedFlags = true }}
 	{{- end }}
 	{{- end }}
-	{{- if $hasFile }}
+	{{- if or $hasFile .MixedMode }}
 	var cleanups []func() error
 	defer func() {
 		for i := len(cleanups) - 1; i >= 0; i-- {
@@ -503,6 +507,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	{{- if $hasStagedFlags }}
 	var stagedIO []func() error
 	{{- end }}
+	{{- template "mixed_parser_start" . }}
 	{{- if eq .ResolvedCLIParser "gnu" }}
 	{{- template "cli_parser_gnu" . }}
 	{{- else if eq .ResolvedCLIParser "go-flag" }}
@@ -603,17 +608,25 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		return nil
 	}
 
+	{{- if .MixedMode }}
+	}
+	{{- end }}
+
 	{{- if .FunctionName }}
 
-{{- template "positional_args_parsing" .Parameters }}
+{{- template "positional_args_parsing" .OrdinaryPositionalParams }}
  {{- if and .Separated .FunctionName}}
  {{dispatchLocalName . "dispatcher"}}, {{dispatchLocalName . "ok"}} := c.{{.DispatcherFieldName}}.(interface { {{.DispatchMethod}}{{dispatchSignature .}} })
  if !{{dispatchLocalName . "ok"}} { return &ErrDispatcherMethodNotImplemented{Command: "{{.ActionCanonicalPath}}", Method: "{{.DispatchMethod}}"} }
  {{- end}}
+	{{- template "mixed_commit" . }}
 
 	{{- if eq .ResolvedCLIParser "plus-minus" }}
 	if err := c.commitAll(); err != nil {
 		return err
+	}
+	{{- end }}
+	{{- if .MixedMode }}
 	}
 	{{- end }}
 	{{- if $hasStagedFlags }}
@@ -624,6 +637,10 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	}
 	{{- end }}
 
+
+	{{- if .MixedMode }}
+	if plan == nil {
+	{{- end }}
 	{{- range $param := .Parameters }}
 	{{- if and (not $param.IsPositional) (not $param.HasGenerator) (not $param.HasConstructor) (or $param.IsWriter $param.IsReader) $param.HasDefaultValue (not $param.IsSlice) }}
 	if !seenFlags["{{$param.Name}}"] {
@@ -631,6 +648,9 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		{{- template "acquire_io" (list $param (printf "%q" $default)) }}
 	}
 	{{- end }}
+	{{- end }}
+	{{- if .MixedMode }}
+	}
 	{{- end }}
 	{{- range .Parameters }}
 	{{- if .IsFlagPresence }}
@@ -762,3 +782,4 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	return nil
 	{{- end}}
 }
+{{- template "mixed_methods" . }}

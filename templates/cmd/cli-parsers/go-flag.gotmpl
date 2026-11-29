@@ -1,5 +1,7 @@
 {{- define "cli_parser_go-flag" }}
+	{{- if not .MixedMode }}
 	var remainingArgs []string
+	{{- end }}
 	dashDashSeen := false
 
 
@@ -17,7 +19,7 @@
 		{{- end }}
 	{{- end }}
 	{{- if $hasTrackedFlags }}
-	seenFlags := make(map[string]bool)
+	seenFlags {{if .MixedMode}}={{else}}:={{end}} make(map[string]bool)
 	{{- if .HasPlusMinusInHierarchy }}
 	c.seenFlags = seenFlags
 	{{- end }}
@@ -29,7 +31,7 @@
 	fs.Usage = c.Usage
 
 	{{- range .Parameters }}
-	{{- if and (not .IsPositional) (not .HasGenerator) (not .HasConstructor) (not .Inherited) }}
+	{{- if and (not .IsPositional) (not .HasGenerator) (not .HasConstructor) (not .Inherited) (not .UsesMixedBinding) }}
 	{{$param := .}}
 	{{- $aliases := list }}
 	{{- $aliases = append $aliases .Name }}
@@ -211,7 +213,7 @@
 	}
 
 	{{- range .Parameters }}
-	{{- if and (not .IsPositional) (not .HasGenerator) (not .HasConstructor) (not .Inherited) }}
+	{{- if and (not .IsPositional) (not .HasGenerator) (not .HasConstructor) (not .Inherited) (not .UsesMixedBinding) }}
 	{{$param := .}}
 	{{- if or $hasFlagPresence $param.Required (and (or $param.IsWriter $param.IsReader) $param.HasDefaultValue) }}
 	{{- if not $hasFlagPresence }}

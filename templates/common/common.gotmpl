@@ -6,7 +6,7 @@
 		{{- if and .OptionalValue .HasDefaultValue (not .HasPointer) (not .IsSlice) }}
 	{{$struct}}.{{.Name}} = {{.BareValueCode}}
 		{{- end }}
-		{{- if and (not .IsPositional) (not .HasGenerator) (not .HasConstructor) (not .Inherited) (not .OptionalValue) (not .IsUnmatchedArgv) }}
+		{{- if and (not .IsPositional) (not .HasGenerator) (not .HasConstructor) (not .Inherited) (not .OptionalValue) (not .IsUnmatchedArgv) (not .UsesMixedBinding) }}
 		{{$param := .}}
 		{{- $desc := .Description -}}
 		{{- if not $desc }}{{ $desc = "TODO: Add usage text" }}{{ end -}}
