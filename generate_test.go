@@ -6949,3 +6949,72 @@ func TestOwnedGeneratedGoMarkers(t *testing.T) {
 		}
 	}
 }
+
+//go:embed templates/testdata/runtime/issue553_defaults.txtar
+var defaultsIssue553Fixture []byte
+
+func TestGenerateIssue553ParameterDefaults(t *testing.T) {
+	input, expected := splitInputExpected(txtar.Parse(defaultsIssue553Fixture))
+	var invocations []struct {
+		Args       []string
+		Status     int
+		Stdout     string
+		StderrFile string
+	}
+	if err := json.Unmarshal(expected["invocations.json"].Data, &invocations); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []struct {
+		name     string
+		separate bool
+	}{{"ordinary", false}, {"separated", true}} {
+		t.Run(mode.name, func(t *testing.T) {
+			generate := func() map[string][]byte {
+				writer := NewCollectingFileWriter()
+				opts := GenerateOptions{SeparateDispatch: mode.separate, SuppressGoGenerate: true}
+				if err := GenerateWithFS(input, writer, ".", "", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "", opts); err != nil {
+					t.Fatal(err)
+				}
+				return writer.Files
+			}
+			files := generate()
+			if !reflect.DeepEqual(files, generate()) {
+				t.Fatal("generation is nondeterministic")
+			}
+			dir := t.TempDir()
+			for name, file := range input {
+				writeRuntimeFixture(t, filepath.Join(dir, name), string(file.Data))
+			}
+			for name, data := range files {
+				writeRuntimeFixture(t, filepath.Join(dir, name), string(data))
+			}
+			binary := buildGeneratedGo122Binary(t, dir, filepath.Join(dir, "defaults"), "./cmd/defaults")
+			for _, inv := range invocations {
+				cmd := exec.Command(binary, inv.Args...)
+				cmd.Dir = dir
+				cmd.Env = append(os.Environ(), "COLUMNS=80")
+				var stdout, stderr bytes.Buffer
+				cmd.Stdout, cmd.Stderr = &stdout, &stderr
+				status := 0
+				if err := cmd.Run(); err != nil {
+					exit, ok := err.(*exec.ExitError)
+					if !ok {
+						t.Fatal(err)
+					}
+					status = exit.ExitCode()
+				}
+				var wantStderr string
+				if inv.StderrFile != "" {
+					file, ok := expected[inv.StderrFile]
+					if !ok {
+						t.Fatalf("missing help snapshot %s", inv.StderrFile)
+					}
+					wantStderr = string(file.Data)
+				}
+				if status != inv.Status || stdout.String() != inv.Stdout || stderr.String() != wantStderr {
+					t.Errorf("%v: status=%d stdout=%q stderr=%q; want status=%d stdout=%q stderr=%q", inv.Args, status, &stdout, &stderr, inv.Status, inv.Stdout, wantStderr)
+				}
+			}
+		})
+	}
+}
