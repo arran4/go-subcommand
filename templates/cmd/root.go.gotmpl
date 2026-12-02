@@ -615,6 +615,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	{{- if .FunctionName }}
 
 {{- template "positional_args_parsing" .OrdinaryPositionalParams }}
+	{{- template "mixed_bind" . }}
  {{- if and .Separated .FunctionName}}
  {{dispatchLocalName . "dispatcher"}}, {{dispatchLocalName . "ok"}} := c.{{.DispatcherFieldName}}.(interface { {{.DispatchMethod}}{{dispatchSignature .}} })
  if !{{dispatchLocalName . "ok"}} { return &ErrDispatcherMethodNotImplemented{Command: "{{.ActionCanonicalPath}}", Method: "{{.DispatchMethod}}"} }

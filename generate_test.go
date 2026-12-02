@@ -5200,10 +5200,14 @@ func TestMixedVariadicArguments(t *testing.T) {
 					writeRuntimeFixture(t, filepath.Join(dir, name), string(data))
 				}
 				binary := filepath.Join(dir, "tool")
-				for _, args := range [][]string{{"test", "./..."}, {"build", "-o", binary, "./cmd/tool"}} {
+				testArgs := []string{"test"}
+				if separated {
+					testArgs = append(testArgs, "-tags=mixed_dispatch_fixture")
+				}
+				for _, args := range [][]string{append(testArgs, "./..."), {"build", "-o", binary, "./cmd/tool"}} {
 					cmd := exec.Command(go122, args...)
 					cmd.Dir = dir
-					cmd.Env = go122TestEnv("local")
+					cmd.Env = append(go122TestEnv("local"), "MIXED_FIXTURE_BACKEND="+backend)
 					if out, err := cmd.CombinedOutput(); err != nil {
 						t.Fatalf("Go 1.22 %v: %v\n%s", args, err, out)
 					}

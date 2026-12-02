@@ -1,6 +1,7 @@
 Compiled mixed arguments, inherited ownership, dependencies and raw unmatched values.
 The GNU separated build is the generated-source golden. Invocations also run in
-ordinary output and the other parser backends with Go 1.22.
+ordinary output and the other parser backends with Go 1.22. Separated builds
+also run the structural receiver cases under input/structural.
 
 -- input/go.mod --
 module example.com/mixed
@@ -188,20 +189,44 @@ func Rollout(opts ...any) { printValues(opts) }
 //	opts: ... Extra values.
 func Release(opts ...any) { printValues(opts) }
 
+var EffectsEvents []string
+
 func Inspect(value string) (Tag, error) {
-	fmt.Println("custom-parser")
-	return Tag(value), nil
+	EffectsEvents = append(EffectsEvents, "parse:"+value)
+	return ParseTag(value)
+}
+
+type EffectResource struct{}
+
+func OpenEffectResource() (*EffectResource, error) {
+	EffectsEvents = append(EffectsEvents, "provider")
+	return &EffectResource{}, nil
+}
+
+func (*EffectResource) Close() error {
+	EffectsEvents = append(EffectsEvents, "close")
+	return nil
+}
+
+func CheckEffects() error {
+	EffectsEvents = append(EffectsEvents, "guard")
+	return nil
 }
 
 // Effects is a subcommand `tool effects` -- Validate before opening output files.
+// Requires: CheckEffects
 //
 // Flags:
 //
 //	out: --output Destination.
+//	input: @1 Input name.
+//	copyOut: @2 (optional) Second destination.
+//	check: (required) --check Enable the check.
+//	resource: (generator: OpenEffectResource) Command resource.
 //	tag: (as: Tag; parser: Inspect) --tag Tag.
 //	number: (as: int) --number Number.
 //	opts: ... Extra values.
-func Effects(out io.Writer, opts ...any) error {
+func Effects(out io.Writer, input string, copyOut io.Writer, check bool, resource *EffectResource, opts ...any) error {
 	if out != nil {
 		_, err := io.WriteString(out, "opened\n")
 		return err
@@ -255,6 +280,186 @@ func printValues(values []any) {
 	}
 }
 
+-- input/structural/dispatch_test.go --
+//go:build mixed_dispatch_fixture
+
+package structural_test
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	mixed "example.com/mixed"
+	"example.com/mixed/cmd"
+	"example.com/mixed/cmd/tool/dispatch"
+)
+
+type partialReceiver struct{}
+
+func (partialReceiver) Rollout(...any) {
+	panic("dispatched the wrong action")
+}
+
+func execute(t *testing.T, receiver any, args []string) (stdout, stderr string, err error) {
+	t.Helper()
+	var out, diag bytes.Buffer
+	root, err := dispatch.NewRootWithOptions("tool", "test-version", "test-commit", "test-date", dispatch.RootOptions{
+		Dispatcher: receiver,
+		IO:         dispatch.CommandIO{Stdout: &out, Stderr: &diag},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed.EffectsEvents = nil
+	err = root.Execute(args)
+	return out.String(), diag.String(), err
+}
+
+func guardedOutputs(t *testing.T) (outputArgs []string, positionalPath string) {
+	t.Helper()
+	dir := t.TempDir()
+	newOutput := filepath.Join(dir, "new.txt")
+	existing := filepath.Join(dir, "existing.txt")
+	positionalPath = filepath.Join(dir, "positional.txt")
+	if err := os.WriteFile(existing, []byte("preserve me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, path := range []string{newOutput, positionalPath} {
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: expected no file creation, stat error = %v", filepath.Base(path), err)
+			}
+		}
+		if data, err := os.ReadFile(existing); err != nil || string(data) != "preserve me" {
+			t.Errorf("existing output = %q, error = %v", data, err)
+		}
+	})
+	return []string{"--output=" + newOutput, "--output=" + existing}, positionalPath
+}
+
+func TestPartialMixedReceiver(t *testing.T) {
+	for _, tc := range []struct {
+		name, flag, diagnostic string
+		kind                   cmd.UsageErrorKind
+		args                   []string
+		omitInput              bool
+		events                 []string
+		backend                string
+	}{
+		{name: "valid", args: []string{"--check", "--tag=red"}, events: []string{"parse:red"}},
+		{name: "invalid integer", args: []string{"--check", "--number=no"}, kind: cmd.UsageInvalidValue, flag: "number", diagnostic: "invalid value for flag --number=no"},
+		{name: "invalid custom value", args: []string{"--check", "--tag=bad"}, kind: cmd.UsageInvalidValue, flag: "tag", diagnostic: "invalid tag", events: []string{"parse:bad"}},
+		{name: "malformed boolean", args: []string{"--check=maybe"}, kind: cmd.UsageInvalidValue, flag: "check", diagnostic: "invalid value for flag --check=maybe"},
+		{name: "unsupported plus assignment", args: []string{"--check", "++number=1"}, kind: cmd.UsageInvalidValue, flag: "number", diagnostic: "does not support assigned plus operation", backend: "plus-minus"},
+		{name: "malformed go flag", args: []string{"--check", "---number=1"}, kind: cmd.UsageInvalidArguments, diagnostic: "bad flag syntax", backend: "go-flag"},
+		{name: "missing flag value", args: []string{"--check", "--number"}, kind: cmd.UsageMissingFlagValue, flag: "number", diagnostic: "requires a value"},
+		{name: "missing required flag", kind: cmd.UsageMissingRequiredFlag, flag: "check", diagnostic: "required flag check"},
+		{name: "missing required positional", args: []string{"--check"}, omitInput: true, kind: cmd.UsageInvalidArguments, diagnostic: "expected at least 1 positional arguments"},
+	} {
+		if tc.backend != "" && tc.backend != os.Getenv("MIXED_FIXTURE_BACKEND") {
+			continue
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			outputArgs, pos := guardedOutputs(t)
+			args := append([]string{"effects"}, outputArgs...)
+			if !tc.omitInput {
+				args = append(args, "job", pos)
+			}
+			out, diag, err := execute(t, partialReceiver{}, append(args, tc.args...))
+			if out != "" || diag != "" || !slices.Equal(mixed.EffectsEvents, tc.events) {
+				t.Errorf("stdout = %q, stderr = %q, events = %v, want events %v", out, diag, mixed.EffectsEvents, tc.events)
+			}
+			if tc.kind == "" {
+				var missing *dispatch.ErrDispatcherMethodNotImplemented
+				if !errors.As(err, &missing) || missing.Command != "tool effects" || missing.Method != "Effects" {
+					t.Fatalf("got %T %v, want missing Effects method", err, err)
+				}
+				return
+			}
+			var usage *cmd.UsageError
+			if !errors.As(err, &usage) || usage.Kind != tc.kind || usage.CommandPath != "tool effects" || usage.Flag != tc.flag || !strings.Contains(usage.Error(), tc.diagnostic) {
+				t.Fatalf("got %T %v, want %s on %q with %q", err, err, tc.kind, tc.flag, tc.diagnostic)
+			}
+		})
+	}
+}
+
+func TestPartialMixedRootReceiver(t *testing.T) {
+	_, _, err := execute(t, partialReceiver{}, []string{"--shared-tag=red"})
+	var missing *dispatch.ErrDispatcherMethodNotImplemented
+	if !errors.As(err, &missing) || missing.Command != "tool" || missing.Method != "Root" {
+		t.Fatalf("got %T %v, want missing Root method", err, err)
+	}
+
+	_, _, err = execute(t, partialReceiver{}, []string{"--shared-tag=bad"})
+	var usage *cmd.UsageError
+	if !errors.As(err, &usage) || usage.Kind != cmd.UsageInvalidValue || usage.CommandPath != "tool" || !strings.Contains(usage.Error(), "invalid tag") {
+		t.Fatalf("got %T %v, want invalid tag on root", err, err)
+	}
+}
+
+func TestMixedHelpAndVersionWithoutReceiver(t *testing.T) {
+	for _, tc := range []struct {
+		flag, output, diagnostic string
+	}{
+		{"--help", "", "Usage: tool"},
+		{"--version", "Version: test-version\nCommit: test-commit\nDate: test-date\n", ""},
+	} {
+		t.Run(tc.flag, func(t *testing.T) {
+			outputArgs, pos := guardedOutputs(t)
+			args := append([]string{"effects"}, outputArgs...)
+			args = append(args, "job", pos, "--tag=bad", tc.flag)
+			out, diag, err := execute(t, nil, args)
+			if err != nil || out != tc.output || (tc.diagnostic == "" && diag != "") ||
+				!strings.Contains(diag, tc.diagnostic) || len(mixed.EffectsEvents) != 0 {
+				t.Fatalf("stdout = %q, stderr = %q, err = %v, events = %v", out, diag, err, mixed.EffectsEvents)
+			}
+		})
+	}
+}
+
+type effectsReceiver struct {
+	t    *testing.T
+	opts []any
+}
+
+func (r *effectsReceiver) Effects(out io.Writer, input string, copyOut io.Writer, check bool, resource *mixed.EffectResource, opts ...any) error {
+	mixed.EffectsEvents = append(mixed.EffectsEvents, "action")
+	r.opts = opts
+	if input != "job" || !check || resource == nil {
+		r.t.Fatalf("input = %q, check = %t, resource = %v", input, check, resource)
+	}
+	if _, err := io.WriteString(out, "named output"); err != nil {
+		return err
+	}
+	_, err := io.WriteString(copyOut, "positional output")
+	return err
+}
+
+func TestImplementedMixedReceiver(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "output.txt")
+	receiver := &effectsReceiver{t: t}
+	out, diag, err := execute(t, receiver, []string{"effects", "--output=" + path, "--check", "job", "--number=7", "-", "before", "--tag=red", "after"})
+	if err != nil || out != "positional output" || diag != "" {
+		t.Fatalf("stdout = %q, stderr = %q, err = %v", out, diag, err)
+	}
+	if want := []any{7, "before", mixed.Tag("red"), "after"}; !reflect.DeepEqual(receiver.opts, want) {
+		t.Errorf("opts = %#v, want %#v", receiver.opts, want)
+	}
+	if want := []string{"parse:red", "guard", "provider", "action", "close"}; !slices.Equal(mixed.EffectsEvents, want) {
+		t.Errorf("events = %v, want %v", mixed.EffectsEvents, want)
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "named output" {
+		t.Errorf("named output = %q, error = %v", data, err)
+	}
+}
 -- expected/invocations.json --
 [
   {"args":["--profile=prod","--label=front","r","fixed","one","--tag=red","--foreign=1","two","--environment=staging","--","--literal"],"stdout":"run input=\"fixed\" profile=\"prod\" env=\"staging\"\nmixed.Timeout=10000000000\nbool=false\nint=0\nmixed.Tag=\nmixed.Label=front\nstring=one\nmixed.Tag=red\ncmd.Unmatched=--foreign=1\nstring=two\nstring=--literal\n"},
@@ -287,7 +492,7 @@ func printValues(values []any) {
   {"args":["effects","--output=sentinel.txt","word","--tag=x","--help"],"stderrContains":"Usage: tool","absentFile":"sentinel.txt"},
   {"args":["effects","--output=sentinel.txt","word","--tag=x","--version"],"stdout":"Version: dev\nCommit: none\nDate: unknown\n","absentFile":"sentinel.txt"},
   {"args":["effects","--output=sentinel.txt","word","--tag=x","++usage"],"backends":["plus-minus"],"stderrContains":"Usage: tool","absentFile":"sentinel.txt"},
-  {"args":["effects","--output=sentinel.txt","word","--number=no"],"status":1,"stderrContains":"invalid value","absentFile":"sentinel.txt"},
+  {"args":["effects","--output=sentinel.txt","word","--check","--number=no"],"status":1,"stderrContains":"invalid value","absentFile":"sentinel.txt"},
   {"args":["optional","before","--tag","--tag=","after"],"stdout":"word=\"before\"\nbare\nvalue=\"\"\nword=\"after\"\n"},
   {"args":["refactor"],"stdout":"fixed-timeout=10000000000\n"},
   {"args":["refactor","file","--timeout=2s"],"stdout":"fixed-timeout=2000000000\nstring=file\n"}
@@ -601,12 +806,7 @@ func (c *Aggregate) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Aggregate(*mixed.Config, ...any) error
-	})
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool aggregate", Method: "Aggregate"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool aggregate": c,
@@ -616,16 +816,30 @@ func (c *Aggregate) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Aggregate(*mixed.Config, ...any) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool aggregate", Method: "Aggregate"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -987,10 +1201,7 @@ func (c *Collect) execute(args []string, plan *mixedPlan) (err error) {
 		} else {
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Collect(string, []cmd.Unmatched) })
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool collect", Method: "Collect"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool collect": c,
@@ -1000,16 +1211,28 @@ func (c *Collect) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.foreign = foreign
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.foreign = foreign
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Collect(string, []cmd.Unmatched) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool collect", Method: "Collect"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -1644,10 +1867,7 @@ func (c *DeployRelease) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface{ DeployRelease(...any) })
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool deploy release", Method: "DeployRelease"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool deploy release": c,
@@ -1658,16 +1878,28 @@ func (c *DeployRelease) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ DeployRelease(...any) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool deploy release", Method: "DeployRelease"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -2003,10 +2235,7 @@ func (c *DeployRollout) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface{ DeployRollout(...any) })
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool deploy rollout", Method: "DeployRollout"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool deploy rollout": c,
@@ -2017,16 +2246,28 @@ func (c *DeployRollout) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ DeployRollout(...any) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool deploy rollout", Method: "DeployRollout"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -2293,6 +2534,10 @@ type Effects struct {
 	*RootCmd
 	Flags       *flag.FlagSet
 	out         io.Writer
+	input       string
+	copyOut     io.Writer
+	check       bool
+	resource    *mixed.EffectResource
 	opts        []any
 	tag         mixed.Tag
 	number      int
@@ -2362,6 +2607,7 @@ func (c *Effects) execute(args []string, plan *mixedPlan) (err error) {
 			return err
 		}
 	} else {
+		seenFlags = make(map[string]bool)
 		dashDashSeen := false
 		for i := 0; i < len(args); i++ {
 			arg := args[i]
@@ -2411,6 +2657,18 @@ func (c *Effects) execute(args []string, plan *mixedPlan) (err error) {
 						}
 						return nil
 					})
+
+				case "check":
+					seenFlags["check"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.check = b
+					} else {
+						c.check = true
+					}
 				default:
 					return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 				}
@@ -2447,6 +2705,11 @@ func (c *Effects) execute(args []string, plan *mixedPlan) (err error) {
 				}
 			}
 		}
+		if !isHelpRequest {
+			if !seenFlags["check"] {
+				return c.usageError(cmd.UsageMissingRequiredFlag, "check", nil, "required flag --check not provided")
+			}
+		}
 
 		if !dashDashSeen && len(remainingArgs) > 0 {
 			if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
@@ -2459,10 +2722,44 @@ func (c *Effects) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Effects(io.Writer, ...any) error })
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool effects", Method: "Effects"}
+	if len(remainingArgs) < 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
 	}
+	// Handle positional argument input
+	{
+		argIndex := 0
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			c.input = argVal
+		} else {
+		}
+	}
+	// Handle positional argument copyOut
+	{
+		argIndex := 1
+		if argIndex >= 0 && argIndex < len(remainingArgs) {
+			argVal := remainingArgs[argIndex]
+			{
+				ioArg := argVal
+				stagedIO = append(stagedIO, func() error {
+
+					if ioArg == "-" {
+						c.copyOut = c.outputStdout()
+					} else {
+						f, err := generatedOpenWriter(ioArg)
+						if err != nil {
+							return err
+						}
+						cleanups = append(cleanups, f.Close)
+						c.copyOut = f
+					}
+					return nil
+				})
+			}
+		} else {
+		}
+	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool effects": c,
@@ -2472,16 +2769,30 @@ func (c *Effects) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Effects(io.Writer, string, io.Writer, bool, *mixed.EffectResource, ...any) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool effects", Method: "Effects"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -2496,8 +2807,21 @@ func (c *Effects) execute(args []string, plan *mixedPlan) (err error) {
 	if err := mixed.RootGuard(c.rootMode); err != nil {
 		return err
 	}
+	if err := mixed.CheckEffects(); err != nil {
+		return err
+	}
+	{
+		v, err := mixed.OpenEffectResource()
+		if err != nil {
+			return fmt.Errorf("failed to generate resource: %w", err)
+		}
+		c.resource = v
+		if closer, ok := interface{}(v).(io.Closer); ok {
+			c.registerCleanup(closer.Close)
+		}
+	}
 
-	actionErr := dispatcher.Effects(c.out, c.opts...)
+	actionErr := dispatcher.Effects(c.out, c.input, c.copyOut, c.check, c.resource, c.opts...)
 	if actionErr != nil {
 		var exitCode *cmd.ErrExitCode
 		if errors.As(actionErr, &exitCode) {
@@ -2533,6 +2857,8 @@ func (c *RootCmd) NewEffects() *Effects {
 		// Parsed manually in Execute
 		return nil
 	})
+
+	set.BoolVar(&v.check, "check", false, "Enable the check.")
 	set.Usage = v.Usage
 
 	v.SubCommands["help"] = func() Cmd {
@@ -2606,6 +2932,32 @@ func (c *Effects) bindMixed(event mixedEvent, invocationCleanups *[]func() error
 			}
 			return nil
 		}, nil
+	case "check":
+		if event.flag.Name == "" {
+			return nil, nil, nil
+		}
+		var value bool
+		{
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.check = value
+			return nil
+		}, nil
 	case "tag":
 		if event.flag.Name == "" {
 			return nil, nil, nil
@@ -2658,18 +3010,28 @@ import (
 	"io"
 	"reflect"
 	"testing"
+
+	"example.com/mixed"
 )
 
 type testEffectsDispatcher struct {
 	called bool
 	arg0   io.Writer
-	arg1   []any
+	arg1   string
+	arg2   io.Writer
+	arg3   bool
+	arg4   *mixed.EffectResource
+	arg5   []any
 }
 
-func (receiver *testEffectsDispatcher) Effects(arg0 io.Writer, arg1 ...any) error {
+func (receiver *testEffectsDispatcher) Effects(arg0 io.Writer, arg1 string, arg2 io.Writer, arg3 bool, arg4 *mixed.EffectResource, arg5 ...any) error {
 	receiver.called = true
 	receiver.arg0 = arg0
 	receiver.arg1 = arg1
+	receiver.arg2 = arg2
+	receiver.arg3 = arg3
+	receiver.arg4 = arg4
+	receiver.arg5 = arg5
 
 	return nil
 }
@@ -2683,7 +3045,7 @@ func TestEffects_Execute(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	args := []string{"--root-mode", "test", "effects", "--output", "-"}
+	args := []string{"--root-mode", "test", "effects", "--output", "-", "--check", "test", "-"}
 
 	if err := root.Execute(args); err != nil {
 		t.Fatal(err)
@@ -2697,8 +3059,30 @@ func TestEffects_Execute(t *testing.T) {
 		t.Errorf("action argument out = %#v, parsed value = %#v", receiver.arg0, cmd.out)
 	}
 
-	if !reflect.DeepEqual(receiver.arg1, cmd.opts) {
-		t.Errorf("action argument opts = %#v, parsed value = %#v", receiver.arg1, cmd.opts)
+	if !reflect.DeepEqual(receiver.arg1, cmd.input) {
+		t.Errorf("action argument input = %#v, parsed value = %#v", receiver.arg1, cmd.input)
+	}
+	if !reflect.DeepEqual(receiver.arg1, string("test")) {
+		t.Errorf("parsed input = %#v, expected %#v", receiver.arg1, string("test"))
+	}
+
+	if !reflect.DeepEqual(receiver.arg2, cmd.copyOut) {
+		t.Errorf("action argument copyOut = %#v, parsed value = %#v", receiver.arg2, cmd.copyOut)
+	}
+
+	if !reflect.DeepEqual(receiver.arg3, cmd.check) {
+		t.Errorf("action argument check = %#v, parsed value = %#v", receiver.arg3, cmd.check)
+	}
+	if !reflect.DeepEqual(receiver.arg3, bool(true)) {
+		t.Errorf("parsed check = %#v, expected %#v", receiver.arg3, bool(true))
+	}
+
+	if !reflect.DeepEqual(receiver.arg4, cmd.resource) {
+		t.Errorf("action argument resource = %#v, parsed value = %#v", receiver.arg4, cmd.resource)
+	}
+
+	if !reflect.DeepEqual(receiver.arg5, cmd.opts) {
+		t.Errorf("action argument opts = %#v, parsed value = %#v", receiver.arg5, cmd.opts)
 	}
 
 }
@@ -2730,7 +3114,7 @@ func TestEffects_MissingDispatcher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = root.Execute([]string{"--root-mode", "test", "effects", "--output", "-"})
+	err = root.Execute([]string{"--root-mode", "test", "effects", "--output", "-", "--check", "test", "-"})
 	missing, ok := err.(*ErrDispatcherMethodNotImplemented)
 	if !ok {
 		t.Fatalf("expected missing dispatcher method, got %v", err)
@@ -3943,10 +4327,12 @@ var mixedScopes = map[string]mixedScope{
 	},
 	"tool effects": {
 		parent: "tool", backend: "gnu",
-		mode: true, unmatched: false, mixedTail: true, stringTail: false, slots: 0, minWords: 0, maxWords: 0,
+		mode: true, unmatched: false, mixedTail: true, stringTail: false, slots: 2, minWords: 0, maxWords: 0,
 		flags: []mixedFlag{
 			{key: mixedKey{"tool effects", "out"}, long: []string{"out", "output"}, plusLong: []string{"output", "out"},
 				boolean: false, optional: false, plusBare: false, plusValue: false, required: false, hasStagedDefault: false},
+			{key: mixedKey{"tool effects", "check"}, long: []string{"check"}, plusLong: []string{"check"},
+				boolean: true, optional: false, plusBare: true, plusValue: false, required: true, hasStagedDefault: false},
 			{key: mixedKey{"tool effects", "tag"}, long: []string{"tag"}, plusLong: []string{"tag"},
 				boolean: false, optional: false, plusBare: false, plusValue: false, required: false, hasStagedDefault: false},
 			{key: mixedKey{"tool effects", "number"}, long: []string{"number"}, plusLong: []string{"number"},
@@ -3954,6 +4340,7 @@ var mixedScopes = map[string]mixedScope{
 		},
 		applicable: map[mixedKey]bool{
 			{"tool effects", "out"}:    true,
+			{"tool effects", "check"}:  true,
 			{"tool effects", "tag"}:    true,
 			{"tool effects", "number"}: true,
 			{"tool", "rootMode"}:       true,
@@ -4604,10 +4991,7 @@ func (c *Optional) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Optional(...any) })
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool optional", Method: "Optional"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool optional": c,
@@ -4617,16 +5001,28 @@ func (c *Optional) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Optional(...any) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool optional", Method: "Optional"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -5639,10 +6035,7 @@ func (c *Refactor) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Refactor(mixed.Timeout, ...any) })
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool refactor", Method: "Refactor"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool refactor": c,
@@ -5652,16 +6045,28 @@ func (c *Refactor) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Refactor(mixed.Timeout, ...any) })
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool refactor", Method: "Refactor"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -6397,12 +6802,7 @@ func (c *RootCmd) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.dispatcher.(interface {
-		Root(string, string, string, mixed.Tag, ...any)
-	})
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool", Method: "Root"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool": c,
@@ -6411,16 +6811,30 @@ func (c *RootCmd) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.dispatcher.(interface {
+		Root(string, string, string, mixed.Tag, ...any)
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool", Method: "Root"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -6865,12 +7279,7 @@ func (c *Run) execute(args []string, plan *mixedPlan) (err error) {
 		} else {
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Run(string, string, string, ...any) error
-	})
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool run", Method: "Run"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool run": c,
@@ -6880,16 +7289,30 @@ func (c *Run) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Run(string, string, string, ...any) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool run", Method: "Run"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -7518,12 +7941,7 @@ func (c *Shared) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Shared(*mixed.Config, ...any) error
-	})
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool shared", Method: "Shared"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool shared": c,
@@ -7533,16 +7951,30 @@ func (c *Shared) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Shared(*mixed.Config, ...any) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool shared", Method: "Shared"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -7916,12 +8348,7 @@ func (c *Verify) execute(args []string, plan *mixedPlan) (err error) {
 			return nil
 		}
 	}
-	dispatcher, ok := c.RootCmd.dispatcher.(interface {
-		Verify(*mixed.Config, ...any) error
-	})
-	if !ok {
-		return &ErrDispatcherMethodNotImplemented{Command: "tool verify", Method: "Verify"}
-	}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			"tool verify": c,
@@ -7931,16 +8358,30 @@ func (c *Verify) execute(args []string, plan *mixedPlan) (err error) {
 		if bindErr != nil {
 			return bindErr
 		}
-		for _, owner := range owners {
-			owner.resetMixed()
-		}
-		_ = tail
-		_ = foreign
-		c.opts = tail
-		for _, commit := range commits {
-			if err := commit(); err != nil {
-				return err
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
 			}
+			_ = tail
+			_ = foreign
+			c.opts = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}
+	dispatcher, ok := c.RootCmd.dispatcher.(interface {
+		Verify(*mixed.Config, ...any) error
+	})
+	if !ok {
+		return &ErrDispatcherMethodNotImplemented{Command: "tool verify", Method: "Verify"}
+	}
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
 		}
 	} else {
 	}
@@ -8195,8 +8636,8 @@ func (defaultDispatcher) DeployRollout(arg0 ...any) {
 	mixed.Rollout(arg0...)
 }
 
-func (defaultDispatcher) Effects(arg0 io.Writer, arg1 ...any) error {
-	return mixed.Effects(arg0, arg1...)
+func (defaultDispatcher) Effects(arg0 io.Writer, arg1 string, arg2 io.Writer, arg3 bool, arg4 *mixed.EffectResource, arg5 ...any) error {
+	return mixed.Effects(arg0, arg1, arg2, arg3, arg4, arg5...)
 }
 
 func (defaultDispatcher) Legacy(arg0 string, arg1 ...string) {
@@ -8381,22 +8822,25 @@ Subcommands:
     {{formatFlagRow 34 21 "--deploy-mode, --mode, -m string" "" "Deploy mode."}}
 -- expected/cmd/tool/templates/effects_usage.txt --
 {{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
-Usage: tool [flags...] effects [flags...] [opts...]
+Usage: tool [flags...] effects [flags...] <input> [copyOut] [opts...]
 
 Validate before opening output files.
 
 
 
 `tool` Flags:
-    {{formatFlagRow 32 0 "--root-mode, --mode, -m string" "" "Root mode."}}
+    {{formatFlagRow 32 12 "--root-mode, --mode, -m string" "" "Root mode."}}
 
 `effects` Flags:
-    {{formatFlagRow 32 0 "--output io.Writer" "" "Destination.; use '-' for stdout"}}
-    {{formatFlagRow 32 0 "--tag mixed.Tag" "" "Tag."}}
-    {{formatFlagRow 32 0 "--number int" "" "Number."}}
-    {{formatFlagRow 32 0 "-h, --help" "" "Print this help message"}}
+    {{formatFlagRow 32 12 "--output io.Writer" "" "Destination.; use '-' for stdout"}}
+    {{formatFlagRow 32 12 "--check" "(required)" "Enable the check."}}
+    {{formatFlagRow 32 12 "--tag mixed.Tag" "" "Tag."}}
+    {{formatFlagRow 32 12 "--number int" "" "Number."}}
+    {{formatFlagRow 32 12 "-h, --help" "" "Print this help message"}}
 
 Positional Arguments:
+    {{formatHelpRow 9 "<input>" "Input name."}}
+    {{formatHelpRow 9 "[copyOut]" "Second destination."}}
     {{formatHelpRow 9 "[opts...]" "Extra values."}}
 -- expected/cmd/tool/templates/legacy_usage.txt --
 {{/* Do not modify: Generated by github.com/arran4/go-subcommand/cmd/gosubc */ -}}
@@ -8960,7 +9404,7 @@ Scope collision test.
 .SH NAME
 tool-effects \- Validate before opening output files.
 .SH SYNOPSIS
-.B tool [flags...] effects [flags...] [opts...]
+.B tool [flags...] effects [flags...] <input> [copyOut] [opts...]
 .SH DESCRIPTION
 Validate before opening output files.
 
@@ -8972,6 +9416,9 @@ Root mode.
 .BR \-\-output io.Writer
 Destination.
 .TP
+.BR \-\-check
+Enable the check. (required)
+.TP
 .BR \-\-tag mixed.Tag
 Tag.
 .TP
@@ -8980,6 +9427,12 @@ Number.
 .TP
 .BR \-h, \-\-help
 Print this help message
+.TP
+.B <input>
+Input name.
+.TP
+.B [copyOut]
+Second destination.
 .TP
 .B [opts...]
 Extra values.

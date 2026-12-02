@@ -1072,10 +1072,11 @@ An embedded caller supplies `RootOptions.Dispatcher`, an ordinary object that
 implements only its selected actions, and creates a fresh root per invocation.
 `application session list` maps to `SessionList`, aliases use the canonical
 method, and the root action maps to `Root`. Missing methods return the generated
-`*dispatch.ErrDispatcherMethodNotImplemented` before providers, guards or file
-acquisition. Help and version work with a nil receiver. External execution is
-the caller's decision; user-defined parsers must be side-effect free for safe
-replay after a declined invocation.
+`*dispatch.ErrDispatcherMethodNotImplemented` after argument validation,
+including typed flag conversion, and before providers, guards or file
+acquisition. Help and version work with a nil receiver. The caller decides
+whether to replay a declined invocation. Keep user-defined parsers free of
+side effects when replay is possible.
 
 Project configuration uses the same settings:
 

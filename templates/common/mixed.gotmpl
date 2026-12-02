@@ -34,8 +34,9 @@ func (c *{{if .IsAppRoot}}RootCmd{{else}}{{.SubCommandStructName}}{{end}}) execu
 	{{- end }}
 {{- end }}
 
-{{- define "mixed_commit" }}
+{{- define "mixed_bind" }}
 	{{- if .MixedMode }}
+	var commitMixed func() error
 	if plan != nil {
 		owners := map[string]mixedBinder{
 			{{- range mixedOwners . }}
@@ -44,19 +45,30 @@ func (c *{{if .IsAppRoot}}RootCmd{{else}}{{.SubCommandStructName}}{{end}}) execu
 		}
 		tail, foreign, commits, bindErr := plan.bind(owners, &cleanups)
 		if bindErr != nil { return bindErr }
-		for _, owner := range owners { owner.resetMixed() }
-		_ = tail
-		_ = foreign
-		{{- range .Parameters }}
-		{{- if .MixedTail }}
-		c.{{.ValueFieldName}} = tail
-		{{- else if .TypedUnmatched }}
-		c.{{.ValueFieldName}} = foreign
-		{{- end }}
-		{{- end }}
-		for _, commit := range commits {
-			if err := commit(); err != nil { return err }
+		commitMixed = func() error {
+			for _, owner := range owners { owner.resetMixed() }
+			_ = tail
+			_ = foreign
+			{{- range .Parameters }}
+			{{- if .MixedTail }}
+			c.{{.ValueFieldName}} = tail
+			{{- else if .TypedUnmatched }}
+			c.{{.ValueFieldName}} = foreign
+			{{- end }}
+			{{- end }}
+			for _, commit := range commits {
+				if err := commit(); err != nil { return err }
+			}
+			return nil
 		}
+	}
+	{{- end }}
+{{- end }}
+
+{{- define "mixed_commit" }}
+	{{- if .MixedMode }}
+	if plan != nil {
+		if err := commitMixed(); err != nil { return err }
 	} else {
 	{{- end }}
 {{- end }}
