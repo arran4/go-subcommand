@@ -83,7 +83,9 @@ type GeneratorConfig struct {
 	// Inputs names parameters made available to a provider. They are resolved
 	// within the command's generated field graph, not through globals.
 	Inputs              []string
-	ExplicitlyQualified bool `json:"-"`
+	ExplicitlyQualified bool                       `json:"-"`
+	MixedInputs         map[int]MixedProviderInput `json:"-"`
+	SignatureParams     []ResolvedParamSpec        `json:"-"`
 }
 
 // InitializerConfig specifies a mandatory initialization guard attached to a command node.
@@ -224,6 +226,9 @@ func (sp *SharedProviderConfig) ResolvedCallFor(receiver string) string {
 		expr := in.ParamExpr
 		if expr == "" {
 			expr = in.ParamName
+		}
+		if in.ExpandMixed {
+			expr += "..."
 		}
 		if receiver != "" {
 			args = append(args, receiver+"."+expr)
@@ -484,6 +489,21 @@ type FunctionParameter struct {
 	// PlusValue configures an explicit assigned plus operation (+flag=val or ++flag=val).
 	PlusValue PlusOperationConfig `json:",omitempty"`
 
+	// MixedFlag declares a flag value that enters the action's ...any tail.
+	MixedFlag bool `json:",omitempty"`
+	// MixedTail identifies the ...any action parameter.
+	MixedTail bool `json:",omitempty"`
+	// TypedUnmatched identifies []<module>/cmd.Unmatched.
+	TypedUnmatched bool `json:",omitempty"`
+	// FlagValueBase is the parser's underlying type for a defined flag value.
+	FlagValueBase  string `json:"-"`
+	MixedAggregate bool   `json:"-"`
+
+	MixedOwnerPath     string `json:"-"`
+	MixedOwnerField    string `json:"-"`
+	MixedOwnerAccessor string `json:"-"`
+
+	MixedInheritedSource bool `json:"-"`
 	// IsUnmatchedArgv indicates that the parameter receives otherwise-unrecognized argv tokens.
 	IsUnmatchedArgv bool `json:",omitempty"`
 
@@ -981,17 +1001,21 @@ func validateParameters(params []*FunctionParameter, cmdName string) error {
 	var hasOptionalPos bool
 	var hasVarArg bool
 	var hasPositionalOrVarArg bool
+	var legacyUnmatched bool
+	var hasMixedTail bool
 	var unmatchedCount int
 	for _, p := range params {
 		if p.IsPositional || p.IsVarArg {
 			hasPositionalOrVarArg = true
 		}
+		hasMixedTail = hasMixedTail || p.MixedTail
 		if p.IsUnmatchedArgv {
 			unmatchedCount++
-			if p.Type != "[]string" {
+			legacyUnmatched = legacyUnmatched || !p.MixedTail && !p.TypedUnmatched
+			if !p.MixedTail && !p.TypedUnmatched && p.Type != "[]string" {
 				return fmt.Errorf("command %s: parameter %s with (unmatched) must have type []string, got %s", cmdName, p.Name, p.Type)
 			}
-			if p.IsPositional || p.IsVarArg {
+			if !p.MixedTail && (p.IsPositional || p.IsVarArg) {
 				return fmt.Errorf("command %s: parameter %s cannot combine (unmatched) with positional metadata", cmdName, p.Name)
 			}
 			if p.Required {
@@ -1064,11 +1088,14 @@ func validateParameters(params []*FunctionParameter, cmdName string) error {
 	if unmatchedCount > 1 {
 		return fmt.Errorf("command %s: multiple parameters marked with (unmatched)", cmdName)
 	}
-	if unmatchedCount > 0 && hasPositionalOrVarArg {
+	if legacyUnmatched && hasPositionalOrVarArg {
 		return fmt.Errorf("command %s: cannot combine (unmatched) argv filter with positional arguments", cmdName)
 	}
 
 	for _, p := range params {
+		if p.TypedUnmatched && hasMixedTail {
+			return fmt.Errorf("command %s: parameter %s cannot combine a typed unmatched slice with a mixed variadic tail", cmdName, p.Name)
+		}
 		if p.OptionalValue {
 			if p.IsVarArg {
 				return fmt.Errorf("command %q, parameter %q: (optional value) applies to named flags, not a variadic positional argument; use a zero-minimum variadic tail to make positional arguments omittable, or declare a separate named flag", cmdName, p.Name)
@@ -1181,6 +1208,9 @@ func (p *FunctionParameter) PrimaryFlagName() string {
 
 // ValueFieldName returns the generated command field that supplies this argument.
 func (p *FunctionParameter) ValueFieldName() string {
+	if p.MixedOwnerAccessor != "" {
+		return p.MixedOwnerAccessor + "." + p.MixedOwnerField
+	}
 	if p.InheritedFrom != "" {
 		return p.InheritedFrom
 	}
@@ -1420,7 +1450,7 @@ func (p *FunctionParameter) IsSupportedOptionalValueType() bool {
 			return false
 		}
 	}
-	base := p.BaseType()
+	base := p.parserBaseType()
 	if p.HasCustomParser() {
 		return true
 	}
@@ -1436,11 +1466,11 @@ func (p *FunctionParameter) IsSupportedOptionalValueType() bool {
 }
 
 func (p *FunctionParameter) IsBool() bool {
-	return p.BaseType() == "bool"
+	return p.parserBaseType() == "bool"
 }
 
 func (p *FunctionParameter) IsString() bool {
-	return p.BaseType() == "string"
+	return p.parserBaseType() == "string"
 }
 
 func (p *FunctionParameter) IsDuration() bool {
@@ -1467,6 +1497,13 @@ func (p *FunctionParameter) HasCustomParser() bool {
 	return p.Parser.Type == ParserTypeCustom && p.Parser.Func != nil && p.Parser.Func.FunctionName != ""
 }
 
+func (p *FunctionParameter) parserBaseType() string {
+	if p.FlagValueBase != "" {
+		return p.FlagValueBase
+	}
+	return p.BaseType()
+}
+
 func (p *FunctionParameter) ParserCall(valName string) string {
 	if p.HasCustomParser() {
 		if p.Parser.Func.CommandPackageName != "" {
@@ -1475,7 +1512,7 @@ func (p *FunctionParameter) ParserCall(valName string) string {
 		return fmt.Sprintf("%s(%s)", p.Parser.Func.FunctionName, valName)
 	}
 
-	t := p.BaseType()
+	t := p.parserBaseType()
 	if p.IsWriter() || p.IsReader() || p.IsFile() {
 		// Handled specially in templates
 		return ""
@@ -1584,7 +1621,8 @@ type SubCommand struct {
 	// DocEnd is the ending position of the docs.
 	DocEnd token.Pos
 	// Parameters is the list of parameters for this subcommand.
-	Parameters []*FunctionParameter
+	Parameters             []*FunctionParameter
+	MixedDisplayParameters []*FunctionParameter `json:"-"`
 	// ReturnsError indicates if the function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
@@ -2496,6 +2534,9 @@ func (cmd *Command) allocateSharedProviderNames() {
 }
 
 func (sc *SubCommand) AllParameters() []*FunctionParameter {
+	if sc.MixedDisplayParameters != nil {
+		return sc.MixedDisplayParameters
+	}
 	var params []*FunctionParameter
 	seen := make(map[string]bool)
 
@@ -2772,7 +2813,20 @@ func (p *FunctionParameter) GeneratorCall() string {
 func (p *FunctionParameter) GeneratorCallFor(receiver string, fields bool) string {
 	if p.Generator.Func != nil && p.Generator.Func.FunctionName != "" {
 		args := make([]string, 0, len(p.Generator.Inputs))
-		for _, input := range p.Generator.Inputs {
+		for i, input := range p.Generator.Inputs {
+			mode := p.Generator.MixedInputs[i]
+			if mode.Field != "" {
+				input = mode.Field
+			}
+			if mode.Aggregate {
+				input = MixedAggregateField(input)
+			}
+			if mode.Accessor != "" {
+				input = mode.Accessor + "." + input
+			}
+			if mode.Expand {
+				input += "..."
+			}
 			if fields && receiver != "" {
 				args = append(args, receiver+"."+input)
 			} else {
@@ -2866,3 +2920,77 @@ func (cmd *Command) ConstructorOptionFieldName(target *FunctionParameter) string
 	}
 	return toPascalCase(target.Name)
 }
+
+func actionParameters(params []*FunctionParameter) []*FunctionParameter {
+	return slices.DeleteFunc(slices.Clone(params), func(p *FunctionParameter) bool { return p.MixedFlag })
+}
+
+func (cmd *Command) ActionParameters() []*FunctionParameter { return actionParameters(cmd.Parameters) }
+
+func (sc *SubCommand) ActionParameters() []*FunctionParameter { return actionParameters(sc.Parameters) }
+
+func mixedMode(params []*FunctionParameter) bool {
+	return slices.ContainsFunc(params, func(p *FunctionParameter) bool { return p.MixedTail || p.TypedUnmatched })
+}
+
+func (cmd *Command) MixedMode() bool { return mixedMode(cmd.Parameters) }
+
+func (sc *SubCommand) MixedMode() bool { return mixedMode(sc.Parameters) }
+
+func (cmd *Command) MixedTree() bool {
+	return cmd.MixedMode() || slices.ContainsFunc(cmd.SubCommands, (*SubCommand).MixedTree)
+}
+
+func (sc *SubCommand) MixedTree() bool {
+	return sc.MixedMode() || slices.ContainsFunc(sc.SubCommands, (*SubCommand).MixedTree)
+}
+
+func (cmd *Command) MixedPath() string { return cmd.MainCmdName }
+
+func (sc *SubCommand) MixedPath() string { return sc.ProgName() }
+
+func ordinaryPositionalParams(params []*FunctionParameter) []*FunctionParameter {
+	return slices.DeleteFunc(slices.Clone(params), func(p *FunctionParameter) bool { return p.MixedTail || p.TypedUnmatched })
+}
+
+func (cmd *Command) OrdinaryPositionalParams() []*FunctionParameter {
+	return ordinaryPositionalParams(cmd.Parameters)
+}
+
+func (sc *SubCommand) OrdinaryPositionalParams() []*FunctionParameter {
+	return ordinaryPositionalParams(sc.Parameters)
+}
+
+type MixedProviderInput struct {
+	Aggregate bool
+	Expand    bool
+	Accessor  string
+	Field     string
+}
+
+// IsMixedValueSource is also true for a fixed ancestor flag explicitly bound
+// to a descendant's mixed tail.
+func (p *FunctionParameter) IsMixedValueSource() bool {
+	return p.MixedFlag || p.MixedInheritedSource
+}
+
+func (p *FunctionParameter) UsesMixedBinding() bool {
+	return p.MixedFlag || p.TypedUnmatched || p.FlagValueBase != "" && p.FlagValueBase != p.BaseType()
+}
+
+func (p *FunctionParameter) MixedProviderBinding(sig ResolvedParamSpec) (MixedProviderInput, error) {
+	key := p.CanonicalTypeKey
+	switch {
+	case sig.CanonicalTypeKey == key && !sig.IsVariadic:
+		return MixedProviderInput{}, nil
+	case sig.CanonicalTypeKey == "[]"+key:
+		p.MixedAggregate = true
+		return MixedProviderInput{Aggregate: true, Expand: sig.IsVariadic}, nil
+	default:
+		return MixedProviderInput{}, fmt.Errorf("flag %s supplies %s, which cannot bind to %s", p.Name, p.Type, sig.Type)
+	}
+}
+
+func MixedAggregateField(name string) string { return "mixedValues_" + name }
+
+func (p *FunctionParameter) MixedAggregateField() string { return MixedAggregateField(p.Name) }

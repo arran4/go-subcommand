@@ -1,6 +1,6 @@
 {{define "dispatch_action"}}
     {{if .ReturnsError}}
-    actionErr := {{dispatchLocalName . "dispatcher"}}.{{.DispatchMethod}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
+    actionErr := {{dispatchLocalName . "dispatcher"}}.{{.DispatchMethod}}({{range $i, $p := .ActionParameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
     if actionErr != nil {
         var exitCode *cmd.ErrExitCode
         if errors.As(actionErr, &exitCode) { return actionErr }
@@ -13,7 +13,7 @@
         return fmt.Errorf("{{dispatchActionName .}} failed: %w", actionErr)
     }
     {{else}}
-    {{dispatchLocalName . "dispatcher"}}.{{.DispatchMethod}}({{range $i, $p := .Parameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
+    {{dispatchLocalName . "dispatcher"}}.{{.DispatchMethod}}({{range $i, $p := .ActionParameters}}{{if $i}}, {{end}}c.{{$p.ValueFieldName}}{{if $p.IsVarArg}}...{{end}}{{end}})
     {{end}}
 {{end}}
 

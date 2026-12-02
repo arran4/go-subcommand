@@ -346,6 +346,12 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 		commands = append(commands, cmd)
 
 		cmd.ResolveInheritance()
+		if err := resolveMixedInheritance(cmd); err != nil {
+			return nil, err
+		}
+		if err := enrichMixedLocalProviders(rootCommands.index, cmd); err != nil {
+			return nil, err
+		}
 		if err := cmd.ResolveSharedProviders(); err != nil {
 			return nil, err
 		}
@@ -580,6 +586,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							Name:                  name.Name,
 							Type:                  typeName,
 							IsVarArg:              isVarArg,
+							MixedTail:             isVarArg && rt.CanonicalKey == "interface{}" && (typeName == "any" || typeName == "interface{}"),
 							DeclaredIn:            currentCmdName,
 							TypeImportPath:        typeImportPath,
 							TypePackageName:       typePackageName,
@@ -607,7 +614,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 						if !ok {
 							var names []string
 							for candidateName := range parsedParams {
-								if !usedFlagParams[candidateName] && !allFuncParamNames[candidateName] {
+								if !usedFlagParams[candidateName] && !allFuncParamNames[candidateName] && parsedParams[candidateName].AsType == "" {
 									names = append(names, candidateName)
 								}
 							}
@@ -959,6 +966,11 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				}
 			}
 
+			params, err := appendMixedFlags(cmdTree.index, f, importPath, currentCmdName, cmdTree.PackagePath, params, parsedParams)
+			if err != nil {
+				return fmt.Errorf("%s:%d: function %s: %w", filename, fset.Position(s.Pos()).Line, s.Name.Name, err)
+			}
+
 			hasDescription := false
 			var missingDescription []string
 			for _, p := range params {
@@ -1122,6 +1134,7 @@ var (
 )
 
 type ParsedParam struct {
+	AsType             string `json:",omitempty"`
 	FlagPresence       bool
 	Flags              []string
 	ShortFlags         []string
@@ -1399,7 +1412,7 @@ func ParseSubCommandComments(text string) (cmdName string, subCommandSequence []
 
 func isLikelyAttribute(attrStr string) bool {
 	lower := strings.ToLower(attrStr)
-	knownKVs := []string{"generator:", AttributeProvider + ":", AttributeInject + ":", "parser:", "default:", "alias:", "aliases:", "aka:", "plus:", "plus-bare:", "plus-value:", "plus-assigned:"}
+	knownKVs := []string{"as:", "generator:", AttributeProvider + ":", AttributeInject + ":", "parser:", "default:", "alias:", "aliases:", "aka:", "plus:", "plus-bare:", "plus-value:", "plus-assigned:"}
 	for _, k := range knownKVs {
 		if strings.Contains(lower, k) {
 			return true
@@ -1765,6 +1778,8 @@ func parseAttributes(attrs string, p *ParsedParam) {
 		case "flag presence":
 			p.FlagPresence = true
 			p.Generator.Type = model.SourceTypeFlagPresence
+		case "as":
+			p.AsType = val
 		case AttributeRequired:
 			p.Required = true
 		case AttributeOptional:

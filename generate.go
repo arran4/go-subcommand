@@ -611,7 +611,7 @@ func validateOptionalValueParser(params []*model.FunctionParameter, backend, com
 
 func validateUnmatchedArgvParser(params []*model.FunctionParameter, backend, command string) error {
 	for _, param := range params {
-		if param.IsUnmatchedArgv && backend != "plus-minus" {
+		if param.IsUnmatchedArgv && !param.MixedTail && !param.TypedUnmatched && backend != "plus-minus" {
 			return fmt.Errorf("command %q: (unmatched) argv filter is only supported with CLI-Parser: plus-minus, not %s", command, backend)
 		}
 	}
@@ -696,6 +696,12 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 	collector := NewCollectingFileWriter()
 
 	for _, cmd := range dataModel.Commands {
+		if err := validateMixedFlags(cmd); err != nil {
+			return err
+		}
+		if cmd.MixedTree() && semver.Compare("v"+dataModel.GoVersion, "v1.18") < 0 {
+			return fmt.Errorf("command %s: mixed arguments require Go 1.18 or newer", cmd.MainCmdName)
+		}
 		if generateOptions.SeparateDispatch {
 			cmd.GeneratedPackageName = generateOptions.DispatcherPackage
 		}
@@ -718,8 +724,12 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 			}
 			walk(cmd.SubCommands)
 		}
+		if cmd.MixedTree() {
+			stageMixedPositionalIO(cmd)
+		}
 		cmdOutDir := filepath.Join(dir, "cmd", cmd.MainCmdName)
 		assignUsageFileNames(cmd.MainCmdName, cmd.SubCommands)
+		configureMixedHelp(cmd)
 		if err := generateFile(collector, cmdOutDir, "main.go", "main.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
@@ -739,13 +749,23 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		if err := generateFile(collector, cmdOutDir, "root.go", "root.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
+		if cmd.MixedTree() {
+			if err := generateFile(collector, filepath.Join(dir, "cmd"), "unmatched.go", "unmatched.go.gotmpl", cmd, true); err != nil {
+				return err
+			}
+		}
 		if err := generateFile(collector, filepath.Join(dir, "cmd"), "errors.go", "errors.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
 		if err := generateFile(collector, cmdOutDir, "flag_helpers.go", "flag_helpers.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
-		if commandUsesPlusMinus(cmd) {
+		if cmd.MixedTree() {
+			if err := generateFile(collector, cmdOutDir, "mixed.go", "mixed.go.gotmpl", cmd, true); err != nil {
+				return err
+			}
+		}
+		if commandUsesPlusMinus(cmd) || cmd.MixedTree() {
 			if err := generateFile(collector, cmdOutDir, "plus_minus.go", "plus_minus.go.gotmpl", cmd, true); err != nil {
 				return err
 			}
@@ -929,8 +949,12 @@ func subCommandFileBaseName(subCmd *model.SubCommand) string {
 		switch fileName {
 		case "root", "main", "process", "flag_helpers", "errors":
 			return fileName + "2"
+		case "mixed":
+			if subCmd.Command != nil && subCmd.Command.MixedTree() {
+				return fileName + "2"
+			}
 		case "plus_minus":
-			if subCmd.Command != nil && commandUsesPlusMinus(subCmd.Command) {
+			if subCmd.Command != nil && (commandUsesPlusMinus(subCmd.Command) || subCmd.Command.MixedTree()) {
 				return fileName + "2"
 			}
 		}
@@ -1001,6 +1025,11 @@ func escapeUsageText(s string) string {
 
 func ParseTemplates(fsys fs.FS) (*template.Template, error) {
 	tmpl := template.New("").Funcs(template.FuncMap{
+		"mixedScopes":         mixedScopes,
+		"mixedLocalFlags":     mixedLocalFlags,
+		"usesPlusMinus":       commandUsesPlusMinus,
+		"mixedOwners":         mixedOwners,
+		"mixedElementType":    func(p *model.FunctionParameter) string { return strings.TrimPrefix(p.GeneratedType(), "[]") },
 		"plusMinusNames":      plusMinusParameterNames,
 		"plusMinusAllOptions": plusMinusAllParameters,
 		"lower":               strings.ToLower,
@@ -1444,6 +1473,9 @@ func subCommandImports(cmd *model.SubCommand, excludedPath string) fileImports {
 	} else {
 		imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, cmd.Parameters)...)
 	}
+	if cmd.Command.MixedTree() {
+		imports = append(imports, mixedBindingImports(cmd.Parameters)...)
+	}
 	return deduplicateAndSortImports(imports)
 }
 
@@ -1491,6 +1523,9 @@ func commandImports(cmd *model.Command, excludedPath string) fileImports {
 		imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, plusMinusAllParameters(cmd))...)
 	} else {
 		imports = append(imports, runtimeParserImports(cmd.ResolvedCLIParser, cmd.Parameters)...)
+	}
+	if cmd.MixedTree() {
+		imports = append(imports, mixedBindingImports(cmd.Parameters)...)
 	}
 	return deduplicateAndSortImports(imports)
 }

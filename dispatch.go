@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -281,11 +282,12 @@ func dispatchTest(value any) (*dispatchTestView, error) {
 	var signature string
 	var refs []model.TypeImportRef
 	var steps []*model.ExecutionStep
+	var mixedApplicable []*model.FunctionParameter
 	var ancestors []*model.SubCommand
 	switch c := value.(type) {
 	case *model.Command:
 		root = c
-		params = c.Parameters
+		params = c.ActionParameters()
 		signature = c.ActionSignature
 		refs = c.ActionTypeImports
 		v.HasAction = c.FunctionName != ""
@@ -300,7 +302,7 @@ func dispatchTest(value any) (*dispatchTestView, error) {
 		}
 	case *model.SubCommand:
 		root = c.Command
-		params = c.Parameters
+		params = c.ActionParameters()
 		signature = c.ActionSignature
 		refs = c.ActionTypeImports
 		v.Name = c.SubCommandStructName
@@ -310,6 +312,9 @@ func dispatchTest(value any) (*dispatchTestView, error) {
 		v.CanonicalPath = c.ActionCanonicalPath
 		v.Path = c.CommandPath()
 		v.HasUnmatchedArgv = c.HasUnmatchedArgv()
+		if c.MixedMode() {
+			mixedApplicable = c.MixedDisplayParameters
+		}
 		steps = c.EffectiveExecutionSteps()
 		ancestors = c.ParentAncestors()
 		for i, part := range v.Path {
@@ -388,6 +393,9 @@ func dispatchTest(value any) (*dispatchTestView, error) {
 			v.Args = append(v.Args, strings.ToLower(v.Path[scope-1]))
 		}
 		for _, p := range parameters {
+			if mixedApplicable != nil && scope < len(scopes)-1 && !slices.Contains(mixedApplicable, p) {
+				continue
+			}
 			if p.HasGenerator() && !p.IsFlagPresence() {
 				v.SkipExecution = "provider dependencies require an application fixture"
 			}
@@ -506,6 +514,9 @@ func generatedTestSkip(value any) string {
 	for _, p := range params {
 		if p.HasGenerator() && !p.IsFlagPresence() {
 			return "provider dependencies require an application fixture"
+		}
+		if p.MixedTail || p.TypedUnmatched {
+			return "mixed arguments use the compiled application fixtures"
 		}
 		if p.HasCustomParser() {
 			return "custom parsing requires application-provided test inputs"

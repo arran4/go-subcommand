@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"flag"
+	"fmt"
 
 	"go/parser"
 	"go/token"
@@ -5157,6 +5158,186 @@ var issue561ExplicitInferredArgsFixture []byte
 
 //go:embed templates/testdata/runtime/issue561_legacy_compat.txtar
 var issue561LegacyCompatFixture []byte
+
+//go:embed templates/testdata/runtime/issue562_mixed_variadics.txtar
+var mixedVariadicsFixture []byte
+
+func TestMixedVariadicArguments(t *testing.T) {
+	archive := txtar.Parse(mixedVariadicsFixture)
+	input, expected := splitInputExpected(archive)
+	var invocations []struct {
+		Args, Backends                     []string
+		Stdout, StderrContains, AbsentFile string
+		Status                             int
+	}
+	if err := json.Unmarshal(expected["invocations.json"].Data, &invocations); err != nil {
+		t.Fatal(err)
+	}
+	go122 := actualGo122(t)
+	for _, backend := range []string{"gnu", "go-flag", "plus-minus"} {
+		for _, separated := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/split=%t", backend, separated), func(t *testing.T) {
+				generate := func() map[string][]byte {
+					writer := NewCollectingFileWriter()
+					opts := GenerateOptions{SeparateDispatch: separated, CLIParser: backend, SuppressGoGenerate: true}
+					if err := GenerateWithFS(input, writer, ".", "man", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "", opts); err != nil {
+						t.Fatal(err)
+					}
+					return writer.Files
+				}
+				files := generate()
+				if !reflect.DeepEqual(files, generate()) {
+					t.Fatal("nondeterministic generation")
+				}
+				if backend == "gnu" && separated {
+					verifyMixedGoldens(t, archive, expected, files)
+				}
+				dir := t.TempDir()
+				for name, file := range input {
+					writeRuntimeFixture(t, filepath.Join(dir, name), string(file.Data))
+				}
+				for name, data := range files {
+					writeRuntimeFixture(t, filepath.Join(dir, name), string(data))
+				}
+				binary := filepath.Join(dir, "tool")
+				testArgs := []string{"test"}
+				if separated {
+					testArgs = append(testArgs, "-tags=mixed_dispatch_fixture")
+				}
+				for _, args := range [][]string{append(testArgs, "./..."), {"build", "-o", binary, "./cmd/tool"}} {
+					cmd := exec.Command(go122, args...)
+					cmd.Dir = dir
+					cmd.Env = append(go122TestEnv("local"), "MIXED_FIXTURE_BACKEND="+backend)
+					if out, err := cmd.CombinedOutput(); err != nil {
+						t.Fatalf("Go 1.22 %v: %v\n%s", args, err, out)
+					}
+				}
+				current := exec.Command("go", "build", "-o", binary+"-current", "./cmd/tool")
+				current.Dir = dir
+				if out, err := current.CombinedOutput(); err != nil {
+					t.Fatalf("current compiler: %v\n%s", err, out)
+				}
+				for _, binary := range []string{binary, binary + "-current"} {
+					for _, inv := range invocations {
+						if len(inv.Backends) != 0 && !slices.Contains(inv.Backends, backend) {
+							continue
+						}
+						cmd := exec.Command(binary, inv.Args...)
+						cmd.Dir = dir
+						var stdout, stderr bytes.Buffer
+						cmd.Stdout, cmd.Stderr = &stdout, &stderr
+						status := 0
+						if err := cmd.Run(); err != nil {
+							exit, ok := err.(*exec.ExitError)
+							if !ok {
+								t.Fatal(err)
+							}
+							status = exit.ExitCode()
+						}
+						if status != inv.Status || stdout.String() != inv.Stdout ||
+							(inv.StderrContains == "" && stderr.Len() != 0) ||
+							(inv.StderrContains != "" && !strings.Contains(stderr.String(), inv.StderrContains)) {
+							t.Errorf("%v: status=%d stdout=%q stderr=%q; want status=%d stdout=%q stderr containing %q", inv.Args, status, &stdout, &stderr, inv.Status, inv.Stdout, inv.StderrContains)
+						}
+						if inv.AbsentFile != "" {
+							if _, err := os.Stat(filepath.Join(dir, inv.AbsentFile)); !os.IsNotExist(err) {
+								t.Errorf("%v created %s before validation", inv.Args, inv.AbsentFile)
+							}
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestMixedVariadicInvalidDeclarations(t *testing.T) {
+	for _, tc := range []struct {
+		name, signature, flags, want string
+	}{
+		{"requires a tail", "()", "//\ttag: (as: Tag) --tag\n", "requires a mixed ...any parameter"},
+		{"string alias", "(args ...any)", "//\ttag: (as: Alias) --tag\n", "distinguishable from a positional string"},
+		{"duplicate alias", "(args ...any)", "//\tfirst: (as: Tag) -x\n//\tsecond: (as: int) -x\n", "flag -x is declared by both"},
+		{"second collector", "(foreign []cmd.Unmatched, args ...any)", "", "cannot combine a typed unmatched slice"},
+		{"provider in tail", "(args ...any)", "//\targs: (generator: Make)\n", "a mixed tail accepts positional words"},
+		{"provider type mismatch", "(cfg int, args ...any)", "//\tcfg: (generator: Make(tag))\n//\ttag: (as: Tag) --tag\n", "cannot bind to int"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := "package app\nimport \"example.com/invalid/cmd\"\ntype Tag string\ntype Alias = string\n" +
+				"func Make(n int) (int, error) { return n, nil }\n" +
+				"// Run is a subcommand `invalid`.\n//\n// Flags:\n//\n" + tc.flags +
+				"func Run" + tc.signature + " {}\n"
+			input := fstest.MapFS{
+				"go.mod": {Data: []byte("module example.com/invalid\n\ngo 1.22\n")},
+				"app.go": {Data: []byte(source)},
+			}
+			writer := NewCollectingFileWriter()
+			err := GenerateWithFS(input, writer, ".", "", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func actualGo122(t *testing.T) string {
+	t.Helper()
+	selectGo := exec.Command("go", "env", "GOROOT")
+	selectGo.Env = go122TestEnv("go1.22.12")
+	root, err := selectGo.Output()
+	if err != nil {
+		t.Fatalf("locating Go 1.22: %v", err)
+	}
+	executable := filepath.Join(strings.TrimSpace(string(root)), "bin", "go")
+	version := exec.Command(executable, "version")
+	version.Env = go122TestEnv("local")
+	if out, err := version.CombinedOutput(); err != nil || !strings.Contains(string(out), "go1.22.12") {
+		t.Fatalf("expected Go 1.22.12, got %s (%v)", out, err)
+	} else {
+		t.Logf("Actual local compiler: %s", strings.TrimSpace(string(out)))
+	}
+	return executable
+}
+
+func go122TestEnv(toolchain string) []string {
+	env := slices.DeleteFunc(os.Environ(), func(value string) bool {
+		key, _, _ := strings.Cut(value, "=")
+		return key == "GOROOT" || key == "GOTOOLDIR" || key == "GOTOOLCHAIN"
+	})
+	return append(env, "GOTOOLCHAIN="+toolchain)
+}
+
+func verifyMixedGoldens(t *testing.T, archive *txtar.Archive, expected fstest.MapFS, files map[string][]byte) {
+	t.Helper()
+	if *updateGolden {
+		out := &txtar.Archive{Comment: archive.Comment}
+		for _, file := range archive.Files {
+			if strings.HasPrefix(file.Name, "input/") || file.Name == "expected/invocations.json" {
+				out.Files = append(out.Files, file)
+			}
+		}
+		names := make([]string, 0, len(files))
+		for name := range files {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		for _, name := range names {
+			out.Files = append(out.Files, txtar.File{Name: "expected/" + name, Data: files[name]})
+		}
+		if err := os.WriteFile("templates/testdata/runtime/issue562_mixed_variadics.txtar", txtar.Format(out), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	if len(expected)-1 != len(files) {
+		t.Fatalf("%d golden files, generated %d", len(expected)-1, len(files))
+	}
+	for name, data := range files {
+		if file, ok := expected[name]; !ok || !bytes.Equal(file.Data, data) {
+			t.Errorf("generated source differs: %s", name)
+		}
+	}
+}
 
 //go:embed templates/testdata/runtime/issue561_mixed_cleanup.txtar
 var issue561MixedCleanupFixture []byte
