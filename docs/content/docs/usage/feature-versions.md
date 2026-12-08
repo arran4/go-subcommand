@@ -25,5 +25,6 @@ Versions refer to gosubc, not the target application's Go compiler. The introduc
 | Unified Requires, typed inference and unified cleanup | v0.0.34 | [Guide](../../advanced/scoped-lifecycle/) |
 | Annotated actions restricted to no result or a single error, in both generation modes | Unreleased | [Guide](../defining-commands/#action-results) |
 | Reusable structural action dispatch and exported separated constructor options | Unreleased | [Guide](../../advanced/structural-dispatch/) |
+| Isolated parameter comment defaults | Unreleased | [Guide](../flags-parameters/#defaults-in-parameter-comments) |
 
 See [Compatibility](../../reference/compatibility/) for Go compiler requirements and [releases](https://github.com/arran4/go-subcommand/releases) for release changes.

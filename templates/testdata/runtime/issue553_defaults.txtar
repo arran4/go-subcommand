@@ -1,0 +1,111 @@
+Exercise md2png's adjacent parameter comments in help and scalar runtime defaults.
+
+-- input/go.mod --
+module example.com/issue553
+
+go 1.22
+-- input/app.go --
+package app
+
+import "fmt"
+
+// Root is a subcommand `defaults` -- Root defaults.
+func Root(
+	theme *string, // flag: --theme Theme: light|dark (default: "light")
+	themeFile *string, // flag: --theme-file Path to CSS theme file
+) {
+	fmt.Printf("theme=%v theme-file=%v\n", value(theme), value(themeFile))
+}
+
+// Child is a subcommand `defaults child` -- Nested defaults.
+func Child(
+	codeTabWidth *int, // flag: --code-tab-width Tab width in code blocks (default: 4)
+	footnoteOrder *string, // flag: --footnote-order Ordering of authored vs link footnotes
+) {
+	fmt.Printf("width=%v footnotes=%v\n", value(codeTabWidth), value(footnoteOrder))
+}
+
+func value[T any](p *T) any {
+	if p == nil {
+		return nil
+	}
+	return *p
+}
+
+// Scalar is a subcommand `defaults scalar` -- Scalar defaults.
+// Flags:
+//
+//	label: --label (default: "light") Label.
+func Scalar(
+	label string, // flag: --label Label (default: "dark")
+	path string, // flag: --path Path
+	// --text (default: "") Explicit empty text.
+	text string,
+	clear bool, // --clear (default: false) Explicit false.
+	count int, // --count (default: 0) Explicit zero.
+) {
+	fmt.Printf("label=%q path=%q text=%q clear=%t count=%d\n", label, path, text, clear, count)
+}
+
+-- expected/invocations.json --
+[
+  {"args": [], "stdout": "theme=<nil> theme-file=<nil>\n"},
+  {"args": ["child"], "stdout": "width=<nil> footnotes=<nil>\n"},
+  {"args": ["--theme-file=theme.css"], "stdout": "theme=<nil> theme-file=theme.css\n"},
+  {"args": ["child", "--footnote-order=links"], "stdout": "width=<nil> footnotes=links\n"},
+  {"args": ["scalar"], "stdout": "label=\"light\" path=\"\" text=\"\" clear=false count=0\n"},
+  {"args": ["scalar", "--label=dark", "--path=theme.css", "--text=ok", "--clear", "--count=2"], "stdout": "label=\"dark\" path=\"theme.css\" text=\"ok\" clear=true count=2\n"},
+  {"args": ["--help"], "stderrFile": "root.stderr"},
+  {"args": ["child", "--help"], "stderrFile": "child.stderr"},
+  {"args": ["scalar", "--help"], "stderrFile": "scalar.stderr"}
+]
+
+-- expected/root.stderr --
+Usage: defaults [flags...] <subcommand>
+
+Root defaults.
+
+Subcommands:
+    child  Nested defaults.
+    scalar Scalar defaults.
+    help   Print this help message
+    usage  Print this usage message
+
+
+Flags:
+    --theme *string        (default: light)   flag: Theme: light|dark
+    --theme-file *string                      flag: Path to CSS theme file
+-- expected/child.stderr --
+Usage: defaults [flags...] child [flags...]
+
+Nested defaults.
+
+
+
+`defaults` Flags:
+    --theme *string            (default: light)   flag: Theme: light|dark
+    --theme-file *string                          flag: Path to CSS theme file
+
+`child` Flags:
+    --code-tab-width *int      (default: 4)       flag: Tab width in code blocks
+    --footnote-order *string                      flag: Ordering of authored vs
+                                                  link footnotes
+    -h, --help                                    Print this help message
+-- expected/scalar.stderr --
+Usage: defaults [flags...] scalar [flags...]
+
+Scalar defaults.
+
+
+
+`defaults` Flags:
+    --theme *string        (default: light)     flag: Theme: light|dark
+    --theme-file *string                        flag: Path to CSS theme file
+
+`scalar` Flags:
+    --label string         (default: "light")   Label.
+    --path string                               flag: Path
+    --text string          (default: "")        Explicit empty text.
+    --clear                (default: false)     Explicit false.
+    --count int            (default: 0)         Explicit zero.
+    -h, --help                                  Print this help message

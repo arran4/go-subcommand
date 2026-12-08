@@ -471,3 +471,55 @@ func Inspect(user *myauth.User, sess *myauth.Session, audit *myauth.Audit) error
 		})
 	}
 }
+
+//go:embed testdata/parameter_comments.go
+var parameterCommentsSource string
+
+func TestParameterCommentAssociation(t *testing.T) {
+	files := fstest.MapFS{
+		"go.mod": {Data: []byte("module example.com/comments\n\ngo 1.22\n")},
+		"app.go": {Data: []byte(parameterCommentsSource)},
+	}
+	data, err := (&CommentParser{}).Parse(files, ".", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := data.Commands[0]
+	type parameter struct {
+		name, defaultValue, flag string
+		defaultSet               bool
+	}
+	for _, tc := range []struct {
+		params []*model.FunctionParameter
+		want   []parameter
+	}{
+		{root.Parameters, []parameter{
+			{"preceding", "leading", "preceding", true},
+			{"primary", "block", "primary", true},
+			{"untagged", "", "untagged", false},
+			{"groupA", "group", "first", true},
+			{"groupB", "group", "second", true},
+			{"multiline", "multi", "multiline", true},
+			{"multilineB", "multi", "multiline-b", true},
+			{"after", "", "after", false},
+		}},
+		{root.SubCommands[0].Parameters, []parameter{
+			{"first", "one", "first", true},
+			{"second", "", "second", false},
+			{"setEmpty", "", "set-empty", true},
+			{"clear", "false", "clear", true},
+			{"count", "0", "count", true},
+			{"last", "", "last", false},
+		}},
+	} {
+		if len(tc.params) != len(tc.want) {
+			t.Fatalf("got %d parameters, want %d", len(tc.params), len(tc.want))
+		}
+		for i, want := range tc.want {
+			p := tc.params[i]
+			if p.Name != want.name || p.Default != want.defaultValue || p.HasDefaultValue != want.defaultSet || p.PrimaryFlagName() != "--"+want.flag {
+				t.Errorf("%s: default=%q (explicit=%t), flag=%q; want %+v", p.Name, p.Default, p.HasDefaultValue, p.PrimaryFlagName(), want)
+			}
+		}
+	}
+}
