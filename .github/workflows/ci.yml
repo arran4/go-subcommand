@@ -383,6 +383,16 @@ jobs:
           (cd examples/returns && go test ./...)
           (cd examples/structural && go generate . && go test ./...)
           (cd examples/structural && GOTOOLCHAIN=go1.22.12 go test ./...)
+          (cd examples/mixed && go generate . && go test -count=1 ./...)
+
+      - name: Verify mixed example with Go 1.22.12
+        working-directory: examples/mixed
+        run: |
+          go122="$(GOTOOLCHAIN=go1.22.12 go env GOROOT)/bin/go"
+          export GOTOOLCHAIN=local
+          "$go122" version
+          "$go122" test -count=1 ./...
+          "$go122" vet ./...
 
       - name: Verify (Vet)
         run: |
@@ -395,6 +405,7 @@ jobs:
           (cd examples/defaultexpr && go vet ./...)
           (cd examples/returns && go vet ./...)
           (cd examples/structural && go vet ./...)
+          (cd examples/mixed && go vet ./...)
 
 
 

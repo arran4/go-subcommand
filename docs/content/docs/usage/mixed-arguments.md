@@ -11,79 +11,128 @@ Use a final `opts ...any` parameter to receive named typed flags and positional
 strings in the order the user supplied them. Keep fixed flags, fixed `@N`
 positions and provider dependencies in the action's named Go parameters.
 
-## Copyable example
+## Standalone example
 
-In a fresh directory run `go mod init example.com/tool` and
-`go mod edit -go=1.22`. Save this file as
-`actions.go`. The first generation creates the leaf `example.com/tool/cmd`
-package that defines `Unmatched`.
+The [mixed example](https://github.com/arran4/go-subcommand/tree/main/examples/mixed)
+includes the complete action source below, the generated GNU CLI and tests that
+build and execute it. From `examples/mixed/`, verify the example with Go 1.22 or
+newer. To regenerate the checked-in `cmd/` tree with the containing checkout's
+generator, run `go generate .` with Go 1.26 or newer.
+
+```sh
+go test -count=1 ./...
+go run ./cmd/mixed run input.txt a --tag=red --limit=2 b --profile=ci -t blue --foreign=x -- --tag=literal
+```
+
+The second command prints each value in binding order.
+
+```text
+input "input.txt"
+profile "ci"
+word "a"
+tag "red"
+limit 2
+word "b"
+tag "blue"
+foreign "--foreign=x"
+word "--tag=literal"
+```
+
+`input` and `profile` bind to the fixed parameters. Both tags enter the mixed
+tail as `Tag` values. The integer option, unmatched option and positional
+strings enter the same tail. `--` makes the final token a literal string.
+
+```sh
+go run ./cmd/mixed run input.txt a
+go run ./cmd/mixed collect input.txt --foreign=x extra
+```
+
+The first command prints the defaults for `--profile` and `--tag`.
+
+```text
+input "input.txt"
+profile "local"
+tag "plain"
+word "a"
+```
+
+The collector prints the unclaimed tokens that follow the input positional.
+
+```text
+input "input.txt", foreign ["--foreign=x" "extra"]
+```
+
+### Copy the actions into a new module
+
+Run `go mod init example.com/mixed` and `go mod edit -go=1.22` in a fresh directory.
+Save the following as `actions.go`. Generation creates the leaf
+`example.com/mixed/cmd` package that defines `Unmatched`.
 
 ```go
-package tool
+// Package mixed demonstrates typed flags interleaved with positional arguments.
+package mixed
 
 import (
 	"fmt"
 
-	"example.com/tool/cmd"
+	"example.com/mixed/cmd"
 )
 
+// Tag distinguishes a label from a positional string in the mixed tail.
 type Tag string
 
-// Run is a subcommand `tool run` -- Print arguments in order.
+// Run is a subcommand `mixed run` -- Print arguments in order.
 //
 // Flags:
 //
-//	input: @1 Input file.
+//	input: @1 Input file name.
+//	profile: --profile (default: "local") Profile name.
 //	tag: (as: Tag; default: "plain") -t --tag Label.
+//	limit: (as: int) --limit Numeric limit.
 //	opts: ... (unmatched) Remaining arguments.
-func Run(input string, opts ...any) {
-	fmt.Println("input", input)
+func Run(input, profile string, opts ...any) {
+	fmt.Printf("input %q\nprofile %q\n", input, profile)
 	for _, value := range opts {
 		switch item := value.(type) {
 		case Tag:
-			fmt.Println("tag", item)
+			fmt.Printf("tag %q\n", item)
+		case int:
+			fmt.Printf("limit %d\n", item)
 		case cmd.Unmatched:
-			fmt.Println("foreign", item)
+			fmt.Printf("foreign %q\n", item)
 		case string:
-			fmt.Println("word", item)
+			fmt.Printf("word %q\n", item)
 		}
 	}
 }
 
-// Collect is a subcommand `tool collect` -- Collect unclaimed tokens.
+// Collect is a subcommand `mixed collect` -- Collect unclaimed tokens.
 //
 // Flags:
 //
-//	input: @1 Input file.
+//	input: @1 Input file name.
+//	foreign: Unclaimed tokens.
 func Collect(input string, foreign []cmd.Unmatched) {
-	fmt.Printf("input %s, foreign %q\n", input, foreign)
+	fmt.Printf("input %q, foreign %q\n", input, foreign)
 }
 ```
 
-Use the unreleased `gosubc` binary built from the generator checkout.
+From the generator checkout, build `gosubc` with Go 1.26 or newer.
 
 ```sh
-gosubc generate --emit-go-generate=false
-go run ./cmd/tool run input.txt a --tag=red --foreign=x b -- --literal
-go run ./cmd/tool run input.txt a
-go run ./cmd/tool collect input.txt --foreign=x extra
+go build -o /tmp/gosubc-mixed ./cmd/gosubc
 ```
 
-The first invocation prints these lines.
+From the new module, generate and run the CLI.
 
-```text
-input input.txt
-word a
-tag red
-foreign --foreign=x
-word b
-word --literal
+```sh
+/tmp/gosubc-mixed generate --cli-parser gnu --emit-go-generate=false
+go run ./cmd/mixed run input.txt a
 ```
 
-The second prints `input input.txt`, `tag plain` and `word a` on separate
-lines. The third prints `input input.txt, foreign ["--foreign=x" "extra"]`.
-Pass `--separate-dispatch` to generate reusable structural dispatch and the
-same standalone executable.
+The command prints the same four default-case lines shown above. Pass
+`--separate-dispatch` to generate reusable structural dispatch and the same
+standalone executable.
 
 ## Binding and ordering
 

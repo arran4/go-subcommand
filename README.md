@@ -593,7 +593,13 @@ The action receives flagged values and words in argv order. An explicit default
 enters the tail once before argv values if the flag was absent. Use
 `opts: ... (unmatched)` to receive unknown options as `cmd.Unmatched`, or declare
 `[]cmd.Unmatched` to collect unclaimed tokens alongside fixed arguments.
-[Copyable actions and invocation examples](https://arran4.github.io/go-subcommand/docs/usage/mixed-arguments/).
+The [standalone mixed example](examples/mixed/) includes annotated actions,
+checked-in GNU CLI output and subprocess tests. From `examples/mixed/`, run
+`go test -count=1 ./...` or `go run ./cmd/mixed run input.txt a`. The latter prints
+`input "input.txt"`, `profile "local"`, `tag "plain"` and `word "a"` on separate
+lines. Run `go generate .` with Go 1.26 or newer to regenerate from this
+checkout. The generated example builds with Go 1.22 or newer.
+[Mixed typed arguments guide](https://arran4.github.io/go-subcommand/docs/usage/mixed-arguments/).
 
 ### Stream Parameters
 
