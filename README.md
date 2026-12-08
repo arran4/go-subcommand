@@ -596,6 +596,12 @@ input. For `io.Writer` and `io.WriteCloser`, pass `-` to select standard
 output. Generated usage repeats this direction-specific meaning, including for
 `default: -`. Names such as `stdin` and `stdout` remain ordinary file paths.
 
+Selectable files with filename or stream defaults are supported by v0.0.35.
+An omitted flag with no default supplies a nil I/O interface. The generator
+closes files it opens. With closer parameters, selecting `-` supplies a
+non-closing adapter over the caller-owned stream.
+[Example with both defaults](https://arran4.github.io/go-subcommand/docs/usage/examples/#selectable-files-with-filename-and-stream-defaults).
+
 ### Invocation-Scoped Streams
 
 **Since version:** v0.0.33.
