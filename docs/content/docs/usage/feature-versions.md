@@ -21,6 +21,7 @@ Versions refer to gosubc, not the target application's Go compiler. The introduc
 | Explicit optional root positionals | v0.0.33 | [Guide](../recipes/#optional-positionals) |
 | Constructor-owned framework streams | v0.0.33 | [Guide](../recipes/#invocation-streams) |
 | Scoped mandatory guards and lazy shared providers | v0.0.33 | [Guide](../../advanced/scoped-lifecycle/) |
+| Mixed typed variadics and typed unmatched arguments | Unreleased | [Guide](../mixed-arguments/) |
 | Unmatched argv (plus-minus only) | v0.0.33 | [Guide](../../advanced/plus-minus-parser/#opt-in-unmatched-argv-filter-plus-minus-only) |
 | Unified Requires, typed inference and unified cleanup | v0.0.34 | [Guide](../../advanced/scoped-lifecycle/) |
 | Annotated actions restricted to no result or a single error, in both generation modes | Unreleased | [Guide](../defining-commands/#action-results) |

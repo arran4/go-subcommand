@@ -189,6 +189,8 @@ func isFlagLike(token string) bool {
 	return false
 }
 
+{{- if usesPlusMinus . }}
+
 // Scans args, validates all tokens and staged values before committing any changes.
 // Preserves positional argument ordering and yields when encountering subcommands.
 func parsePlusMinus(args []string, path string, short, long map[string]plusMinusOption, extra ...any) (remaining []string, seen map[string]bool, commit func() error, terminated bool, special string, err error) {
@@ -335,3 +337,4 @@ func parsePlusMinus(args []string, path string, short, long map[string]plusMinus
 	}
 	return positionals, stagedSeen, commitFn, dashDashSeen, "", nil
 }
+{{- end }}

@@ -212,11 +212,11 @@ remedy. The supplied source parser must expose action signatures for this mode.
 A recognized action that lacks its required method returns
 `*dispatch.ErrDispatcherMethodNotImplemented` with `Command` and `Method`.
 This direct boundary error precedes generated file/stream acquisition,
-providers, guards, initializers and the action. Lexical flag and positional
-validation still runs first. Unknown commands and malformed argv remain usage
-errors, providers retain their own failures, and accepted actions keep ordinary
-error wrapping. Parser backends retain their existing grammars, including
-Go-flag's behavior for unused trailing root arguments.
+providers, guards, initializers and the action. Argument validation, including
+typed flag value conversion, runs before the method check. Unknown commands and
+malformed argv remain usage errors. Providers retain their own failures, and
+accepted actions keep ordinary error wrapping. Parser backends retain their
+existing grammars, including Go-flag's behavior for unused trailing root arguments.
 
 The example checks the direct missing-method result before deciding whether
 external execution is appropriate. It does not launch anything. A shell owns

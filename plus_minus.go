@@ -62,7 +62,7 @@ func plusMinusAllParameters(data any) []*model.FunctionParameter {
 	}
 
 	addParam := func(p *model.FunctionParameter, isInherited bool, owner string) {
-		if p.IsPositional || p.HasGenerator() || p.HasConstructor() || p.IsUnmatchedArgv {
+		if p.IsPositional || p.HasGenerator() || p.HasConstructor() || p.IsUnmatchedArgv || p.UsesMixedBinding() {
 			return
 		}
 		if seenParamName[p.Name] {

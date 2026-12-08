@@ -5,8 +5,8 @@
 .SH NAME
 {{ .MainCmdName }}{{ if .SubCommandSequence }}-{{ replace .SubCommandSequence " " "-" }}{{ end }} \-{{ if .SubCommandDescription }} {{ .SubCommandDescription }}{{ end }}
 .SH SYNOPSIS
-.B {{ .MainCmdName }}{{ if .SubCommandSequence }} {{ .SubCommandSequence }}{{ end }}
-{{ range $i, $p := .Parameters }}{{ if not $p.IsUnmatchedArgv }}{{ if $i }} {{ end }}[{{ $p.Name }}]{{ end }}{{ end }}
+{{ if .MixedMode }}.B {{ .FullUsageString }}{{ else }}.B {{ .MainCmdName }}{{ if .SubCommandSequence }} {{ .SubCommandSequence }}{{ end }}
+{{ range $i, $p := .Parameters }}{{ if not $p.IsUnmatchedArgv }}{{ if $i }} {{ end }}[{{ $p.Name }}]{{ end }}{{ end }}{{ end }}
 .SH DESCRIPTION
 {{ .SubCommandDescription }}{{ if eq .ResolvedCLIParser "plus-minus" }}
 .PP
@@ -15,6 +15,29 @@ Short boolean toggles use -x to enable and +x to disable. Long options use --nam
 {{ if .SubCommandExtendedHelp }}
 {{ .SubCommandExtendedHelp }}
 {{ end }}
+{{- if .MixedMode }}
+{{- if .ParameterGroups }}
+.SH OPTIONS
+{{- range .ParameterGroups }}
+{{- range .Parameters }}
+.TP
+.BR {{ replace .FlagString "-" "\\-" }}
+{{ .Description }}{{ with .UsageDefaultString }} {{ . }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- range .Parameters }}
+{{- if and .IsPositional (not .Inherited) }}
+.TP
+.B {{ .PositionalString }}
+{{ .Description }}
+{{- end }}
+{{- end }}
+{{- if .HasUnmatchedArgv }}
+.PP
+Unmatched tokens are preserved verbatim.
+{{- end }}
+{{- else }}
 {{- $hasOptions := false }}
 {{- range .Parameters }}
 {{- if not .IsUnmatchedArgv }}
@@ -31,7 +54,7 @@ Short boolean toggles use -x to enable and +x to disable. Long options use --nam
 {{ end }}
 {{- end }}
 {{- end }}
-{{ range .ManSections }}
+{{ end }}{{ range .ManSections }}
 .SH {{ .Name }}
 {{ .Text }}
 {{ end }}
