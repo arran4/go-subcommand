@@ -1,0 +1,17 @@
+-- config.json --
+{
+  "license": "BSD-3-Clause",
+  "targets": {
+    "cask": {},
+    "arch": {},
+    "nix": {},
+    "scoop": {},
+    "winget": {},
+    "chocolatey": {},
+    "ebuild-binary": {
+      "category": "dev-util"
+    }
+  }
+}
+-- adoption-blockers.txt --
+GoReleaser project_name/binary gosubc discovery and existing cask identity. Verify generated Gentoo package, all applicable Windows formats and release hook; no duplicate binary-name configuration needed once shared discovery lands.
