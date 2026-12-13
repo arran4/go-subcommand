@@ -205,29 +205,60 @@ jobs:
   hugo-build:
     name: Build Hugo site
     needs: [route]
-    if: ${{ github.event_name == 'push' && needs.route.outputs.run_pages == 'true' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') }}
+    if: >-
+      ${{ needs.route.outputs.run_pages == 'true' ||
+          (github.event_name == 'pull_request' && github.event.action != 'closed') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
-          submodules: recursive
-          fetch-depth: 0
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check whether the site needs a build
+        id: site
+        env:
+          PUBLISH: ${{ needs.route.outputs.run_pages }}
+        run: |
+          set -euo pipefail
+          # The checked-out PR merge commit has the base as its first parent.
+          if [[ "$PUBLISH" == "true" ]]; then
+            build=true
+          else
+            changed=$(git diff --name-only HEAD^1 HEAD -- docs .gitmodules .github/workflows/ci.yml)
+            build=false
+            [[ -z "$changed" ]] || build=true
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
+      - name: Check out hugo-book
+        if: steps.site.outputs.build == 'true'
+        run: git submodule update --init --recursive docs/themes/book
       - name: Setup Hugo
-        uses: peaceiris/actions-hugo@v3
+        if: steps.site.outputs.build == 'true'
+        uses: peaceiris/actions-hugo@v3.3.0
         with:
-          # 0.170 removed bundled LibSass; the theme needs Dart Sass to upgrade (#563).
-          hugo-version: '0.169.0'
-          extended: true
+          hugo-version: 'latest'
+          dart-sass-version: '1.109.0'
       - id: pages
+        if: needs.route.outputs.run_pages == 'true'
         uses: actions/configure-pages@v6
       - name: Build with Hugo
+        if: steps.site.outputs.build == 'true'
         working-directory: ./docs
         env:
           HUGO_ENVIRONMENT: production
           HUGO_ENV: production
+          PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
         run: |
-          hugo --minify --baseURL "${{ steps.pages.outputs.base_url }}/"
+          set -euo pipefail
+          hugo version
+          sass --version
+          args=(--minify)
+          if [[ -n "$PAGES_BASE_URL" ]]; then
+            args+=(--baseURL "$PAGES_BASE_URL/")
+          fi
+          hugo "${args[@]}"
       - uses: actions/upload-pages-artifact@v5
+        if: needs.route.outputs.run_pages == 'true'
         with:
           path: ./docs/public
 
