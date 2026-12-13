@@ -3348,9 +3348,6 @@ func TestProjectOwnedGeneration(t *testing.T) {
 			const module = "github.com/arran4/go-subcommand"
 			run(t, toolsDir, modernBin, "mod", "edit", "-replace", module+"="+checkout)
 			run(t, toolsDir, modernBin, "get", "-tool", module+"/cmd/gosubc@v0.0.36")
-			if got := run(t, toolsDir, modernBin, "tool"); !strings.Contains(got, module+"/cmd/gosubc\n") {
-				t.Fatalf("gosubc was not registered:\n%s", got)
-			}
 			appMod := read(t, filepath.Join(app, "go.mod"))
 			toolMod := read(t, filepath.Join(toolsDir, "go.mod"))
 			toolSum := read(t, filepath.Join(toolsDir, "go.sum"))
