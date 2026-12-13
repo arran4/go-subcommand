@@ -2,18 +2,14 @@
 Usage: app [flags...] <subcommand>
 
 Subcommands:
-{{if .Recursive}}
-    child                                    Go-flag child
-{{else}}
-    child      Go-flag child
-{{end}}
-    help         Print this help message
-    usage        Print this usage message
+    {{formatHelpRow 5 "child" "Go-flag child"}}
+    {{formatHelpRow 5 "help" "Print this help message"}}
+    {{formatHelpRow 5 "usage" "Print this usage message"}}
 
 
 Flags:
-    -g                  (default: false)    Enable GNU flag
-    --long string       (default: "test")   Long GNU value
-    --dir string                            Parent directory
-    --same-dir string                       Parent shared directory
-    --args []string                         (positional: true)
+    {{formatFlagRow 19 19 "-g" "(default: false)" "Enable GNU flag"}}
+    {{formatFlagRow 19 19 "--long string" "(default: \"test\")" "Long GNU value"}}
+    {{formatFlagRow 19 19 "--dir string" "" "Parent directory"}}
+    {{formatFlagRow 19 19 "--same-dir string" "" "Parent shared directory"}}
+    {{formatFlagRow 19 19 "--args []string" "" "(positional: true)"}}

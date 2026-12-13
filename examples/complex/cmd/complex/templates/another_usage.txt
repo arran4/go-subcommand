@@ -5,10 +5,7 @@ Another top level command
 
 This command demonstrates using a duration parameter.
 
-Subcommands:
-    help         Print this help message
-    usage        Print this usage message
-
 
 Flags:
-    --wait, -w time.Duration   (default: 1s)   How long to wait
+    {{formatFlagRow 26 15 "--wait, -w time.Duration" "(default: 1s)" "How long to wait"}}
+    {{formatFlagRow 26 15 "-h, --help" "" "Print this help message"}}

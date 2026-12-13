@@ -31,16 +31,22 @@ type UsageDataChild struct {
 }
 
 func (c *Child) Usage() {
-	err := executeUsage(os.Stderr, "child_usage.txt", UsageDataChild{c, false})
+	err := executeUsage(c.outputStderr(), "child_usage.txt", UsageDataChild{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
+func (c *Child) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Child) commandPath() string { return "app child" }
+
 func (c *Child) UsageRecursive() {
-	err := executeUsage(os.Stderr, "child_usage.txt", UsageDataChild{c, true})
+	err := executeUsage(c.outputStderr(), "child_usage.txt", UsageDataChild{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
@@ -49,22 +55,23 @@ func (c *Child) Execute(args []string) (err error) {
 	dashDashSeen := false
 
 	c.FlagSet = flag.NewFlagSet(c.FlagSet.Name(), flag.ContinueOnError)
+	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 
 	// Create a local flagset so it doesn't ExitOnError or panic
 	fs := flag.NewFlagSet(c.FlagSet.Name(), flag.ContinueOnError)
+	fs.SetOutput(c.outputStderr())
 	fs.Usage = c.Usage
 
-	fs.StringVar(&c.goFlag, "goFlag", c.goFlag, "Go value")
-	fs.StringVar(&c.goFlag, "go-flag", c.goFlag, "Go value")
-	fs.StringVar(&c.goFlag, "flag", c.goFlag, "Go value")
+	fs.StringVar(&c.goFlag, "goFlag", c.goFlag, "Go-flag value")
+	fs.StringVar(&c.goFlag, "go-flag", c.goFlag, "Go-flag value")
 
 	fs.BoolVar(&c.boolFlag, "boolFlag", c.boolFlag, "Enable child flag")
 	fs.BoolVar(&c.boolFlag, "b", c.boolFlag, "Enable child flag")
 
 	fs.Var((*StringSlice)(&c.args), "args", "(positional: true)")
 
-	err = fs.Parse(args)
+	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath())
 	if err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -72,42 +79,17 @@ func (c *Child) Execute(args []string) (err error) {
 		return err
 	}
 
-	remainingArgs = fs.Args()
-
-	// A proper scan handles values attached vs detached and booleans safely to determine exact boundaries
-	parsedArgsCount := len(args) - len(remainingArgs)
-	if parsedArgsCount > 0 && args[parsedArgsCount-1] == "--" {
-		// Verify if it was consumed as a value by the preceding flag
-		wasValue := false
-		if parsedArgsCount >= 2 {
-			prevArg := args[parsedArgsCount-2]
-			if len(prevArg) > 0 && prevArg[0] == '-' {
-				prevName := prevArg[1:]
-				if len(prevName) > 0 && prevName[0] == '-' {
-					prevName = prevName[1:]
-				}
-				eqIdx := -1
-				for i, c := range prevName {
-					if c == '=' {
-						eqIdx = i
-						break
-					}
-				}
-				if eqIdx == -1 {
-					f := fs.Lookup(prevName)
-					if f != nil {
-						if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
-							wasValue = true
-						}
-					}
-				}
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
 			}
 		}
-		if !wasValue {
-			dashDashSeen = true
-		}
-	} else if parsedArgsCount < len(args) && args[parsedArgsCount] == "--" {
-		// we didn't consume it.
 	}
 
 	if !dashDashSeen && len(remainingArgs) > 0 {
@@ -116,9 +98,14 @@ func (c *Child) Execute(args []string) (err error) {
 		}
 	}
 
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
-			return fmt.Errorf("child failed: %w", err)
+			return err
 		}
 	} else {
 		c.Usage()
@@ -134,9 +121,9 @@ func (c *RootCmd) NewChild() *Child {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 
-	set.StringVar(&v.goFlag, "go-flag", "flag", "Go value")
-	set.StringVar(&v.goFlag, "flag", "flag", "Go value")
+	set.StringVar(&v.goFlag, "go-flag", "flag", "Go-flag value")
 
 	set.BoolVar(&v.boolFlag, "b", false, "Enable child flag")
 
@@ -147,16 +134,20 @@ func (c *RootCmd) NewChild() *Child {
 
 		err := myapp.Child(c.dir, c.sameDir, c.goFlag, c.boolFlag, c.args)
 		if err != nil {
+			var exitCode *cmd.ErrExitCode
+			if errors.As(err, &exitCode) {
+				return err
+			}
 			if errors.Is(err, cmd.ErrPrintHelp) {
 				c.Usage()
 				return nil
 			}
 			if errors.Is(err, cmd.ErrHelp) {
-				fmt.Fprintf(os.Stderr, "Use '%s help' for more information.\n", os.Args[0])
+				fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
 				return nil
 			}
-			if e, ok := err.(*cmd.ErrExitCode); ok {
-				return e
+			if errors.Is(err, cmd.ErrUsage) {
+				return err
 			}
 			return fmt.Errorf("child failed: %w", err)
 		}

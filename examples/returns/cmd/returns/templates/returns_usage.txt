@@ -2,8 +2,4 @@
 Usage: returns <subcommand>
 
 Subcommands:
-{{if .Recursive}}
-    simple
-{{else}}
-    simple
-{{end}}
+    {{formatHelpRow 6 "simple" ""}}

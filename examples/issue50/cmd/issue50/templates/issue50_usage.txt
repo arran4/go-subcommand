@@ -2,11 +2,10 @@
 Usage: issue50 <subcommand>
 
 Subcommands:
-{{if .Recursive}}
-    parent
-    parent child
-{{else}}
-    parent
-{{end}}
-    help         Print this help message
-    usage        Print this usage message
+{{ $maxSize := 6 }}{{ if .Recursive }}{{ $maxSize = 12 }}{{ end }}
+    {{formatHelpRow $maxSize "parent" ""}}
+{{- if .Recursive}}
+    {{formatHelpRow $maxSize "parent child" ""}}
+{{- end}}
+    {{formatHelpRow $maxSize "help" "Print this help message"}}
+    {{formatHelpRow $maxSize "usage" "Print this usage message"}}
