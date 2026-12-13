@@ -29,8 +29,8 @@ This is a guide to the **generator executable** `gosubc`, not the CLI it generat
 Run from your Go module:
 
 ```sh
-gosubc validate
-gosubc generate --man-dir man --emit-go-generate=false
+go tool gosubc validate
+go tool gosubc generate --man-dir man --emit-go-generate=false
 ```
 
 | Option | Meaning / default |
@@ -46,7 +46,7 @@ gosubc generate --man-dir man --emit-go-generate=false
 | `--replace-template` | Repeatable template alias/file, directory or txtar overlay |
 | `--project-provenance` / `--project` | Include target Git metadata, default true |
 | `--timestamp` | Include generation timestamp, default true |
-| `--emit-go-generate` | Emit nested generation directive, default true |
+| `--emit-go-generate` | Emit the legacy nested directive. Default false on current main (unreleased), true through v0.0.36. |
 | `--regenerate-command` | Record the project's canonical regeneration command in generated AGENTS.md |
 | `--prov-version`, `--prov-commit`, `--prov-date` | Override provenance |
 | `--config` | Optional versioned project configuration |
@@ -78,7 +78,7 @@ See [feature versions](../../usage/feature-versions/) before using capabilities 
 
 ## Reusable command package
 
-**Since version:** unreleased.
+**Since version:** v0.0.35.
 
 `gosubc generate --separate-dispatch` retains the generated executable and adds
 an importable `dispatch` package. `--dispatcher-package commands` changes the

@@ -18,7 +18,7 @@ See [Scoped providers and command initializers](scoped-lifecycle/) for the merge
 `go-subcommand` can generate standard Unix man pages.
 
 ```bash
-gosubc generate --man-dir ./man
+go tool gosubc generate --man-dir ./man --emit-go-generate=false
 ```
 
 This writes root and child roff pages directly under `./man`, for example
@@ -55,12 +55,8 @@ The generated code uses a lightweight `Command` interface.
 *   **Dispatch**: Commands are organized in a map/tree structure. `Execute` methods dispatch to subcommands or run the bound function.
 *   **Dependency-Free**: The output does not import `github.com/arran4/go-subcommand` at runtime.
 
-## Conditional Generation
+## Regeneration
 
-To ensure your project builds even if a contributor doesn't have `gosubc` installed, use this `go:generate` directive:
-
-```go
-//go:generate sh -c "command -v gosubc >/dev/null 2>&1 && gosubc generate || go run github.com/arran4/go-subcommand/cmd/gosubc generate"
-```
-
-This attempts to use the installed binary first, falling back to `go run` (which compiles it from source) if missing.
+Use a [project-owned generation directive](../usage/getting-started/#repeat-generation).
+The project can register gosubc as a module tool or choose a pinned invocation
+from the [installation alternatives](../introduction/installation/).

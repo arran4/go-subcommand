@@ -49,8 +49,7 @@ Short descriptions follow the command path; later prose provides extended help. 
 
 ## Action results
 
-**Since version:** unreleased. The v0.0.34 generator does not enforce this complete
-restriction. Use an implementation checkout until a release includes it.
+**Since version:** v0.0.35.
 
 An annotated CLI action must return no result or a single `error`. A named error
 result, such as `(err error)`, is accepted. String, integer, named non-error,

@@ -3,7 +3,7 @@ title: "Reusable structural action dispatch"
 weight: 13
 ---
 
-**Since version:** unreleased. Published v0.0.34 does not include this feature.
+**Since version:** v0.0.35.
 The generator requires Go 1.26.0; generated applications support Go 1.22 and
 are compiled and exercised with Go 1.22.12 in the regression suite.
 

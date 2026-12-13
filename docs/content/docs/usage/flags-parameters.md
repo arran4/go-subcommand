@@ -9,7 +9,7 @@ Annotated action parameters map to CLI flags by default. Prefer an indented `Fla
 
 ## Defaults in parameter comments
 
-**Since version:** Unreleased for the parameter comment association fix.
+**Since version:** v0.0.36 for the parameter comment association fix.
 
 A trailing comment supplies metadata to the parameter declaration it follows.
 A standalone comment immediately above a declaration supplies its preceding
@@ -31,10 +31,10 @@ func Show(
 }
 ```
 
-Run the unreleased generator built from this checkout.
+In a module with gosubc v0.0.36 registered, generate and run the CLI.
 
 ```sh
-gosubc generate --emit-go-generate=false
+go tool gosubc generate --emit-go-generate=false
 go run ./cmd/settings
 go run ./cmd/settings --help
 ```

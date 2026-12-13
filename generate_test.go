@@ -375,7 +375,7 @@ func TestGenerateAgentGuidanceMigration(t *testing.T) {
 	}
 }
 
-func TestGenerateWithFSSuppressGoGenerate(t *testing.T) {
+func TestGenerateWithFSGoGenerateDirective(t *testing.T) {
 	input := fstest.MapFS{
 		"go.mod": &fstest.MapFile{Data: []byte("module example.com/test\n\ngo 1.22\n")},
 		"app.go": &fstest.MapFile{Data: []byte("package app\n\n// Root is a subcommand `app`\nfunc Root() {}\n")},
@@ -391,17 +391,14 @@ func TestGenerateWithFSSuppressGoGenerate(t *testing.T) {
 	}
 
 	defaultOutput := generate()
-	if !strings.Contains(defaultOutput, "//go:generate") {
-		t.Fatalf("default generated main.go did not contain its regeneration directive:\n%s", defaultOutput)
+	if strings.Contains(defaultOutput, "//go:generate") {
+		t.Fatalf("default generated main.go contained a regeneration directive:\n%s", defaultOutput)
 	}
-
-	suppressedOutput := generate(GenerateOptions{SuppressGoGenerate: true})
-	if strings.Contains(suppressedOutput, "//go:generate") {
-		t.Fatalf("suppressed generated main.go still contained its regeneration directive:\n%s", suppressedOutput)
+	if optedIn := generate(GenerateOptions{EmitGoGenerate: true}); !strings.Contains(optedIn, "//go:generate") {
+		t.Fatalf("explicitly opting in did not emit a regeneration directive:\n%s", optedIn)
 	}
-
-	if repeatedOutput := generate(GenerateOptions{SuppressGoGenerate: true}); suppressedOutput != repeatedOutput {
-		t.Fatal("suppressed generation was not deterministic")
+	if suppressed := generate(GenerateOptions{EmitGoGenerate: true}, GenerateOptions{SuppressGoGenerate: true}); defaultOutput != suppressed {
+		t.Fatal("explicitly opting out did not reproduce default generation")
 	}
 }
 
@@ -3283,6 +3280,174 @@ func TestGosubcGenerateEmitGoGenerateFlag(t *testing.T) {
 	}
 	if output := generate(t, false); strings.Contains(output, "//go:generate") {
 		t.Fatalf("CLI --emit-go-generate=false did not suppress the directive:\n%s", output)
+	}
+}
+
+//go:embed templates/testdata/runtime/project_owned_generation.txtar
+var projectOwnedGenerationFixture []byte
+
+func TestProjectOwnedGeneration(t *testing.T) {
+	if testing.Short() {
+		t.Skip("requires registered Go tools and the Go 1.22 toolchain")
+	}
+	checkout, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GOWORK", "off")
+	goRoot, err := exec.Command("go", "env", "GOROOT").CombinedOutput()
+	if err != nil {
+		t.Fatalf("locate the generator toolchain: %v\n%s", err, goRoot)
+	}
+	t.Setenv("GOTOOLCHAIN", "local")
+	t.Setenv("SOURCE_DATE_EPOCH", "")
+	modernBin := filepath.Join(strings.TrimSpace(string(goRoot)), "bin")
+	t.Setenv("PATH", modernBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	run := func(t *testing.T, dir, goBin string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(filepath.Join(goBin, "go"), args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GOROOT="+filepath.Dir(goBin), "PATH="+goBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go %v in %s: %v\n%s", args, dir, err, output)
+		}
+		return string(output)
+	}
+	read := func(t *testing.T, name string) string {
+		t.Helper()
+		content, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(content)
+	}
+
+	archive := txtar.Parse(projectOwnedGenerationFixture)
+	for _, isolated := range []bool{false, true} {
+		name := "registered"
+		if isolated {
+			name = "isolated"
+		}
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			var wantGreeting string
+			for _, file := range archive.Files {
+				if input, ok := strings.CutPrefix(file.Name, "input/"); ok {
+					writeRuntimeFixture(t, filepath.Join(dir, input), string(file.Data))
+				} else if file.Name == "expected/greeting.stdout" {
+					wantGreeting = string(file.Data)
+				}
+			}
+			app := filepath.Join(dir, "app")
+			toolsDir := app
+			if isolated {
+				toolsDir = filepath.Join(dir, "tools")
+			}
+
+			const module = "github.com/arran4/go-subcommand"
+			run(t, toolsDir, modernBin, "mod", "edit", "-replace", module+"="+checkout)
+			run(t, toolsDir, modernBin, "get", "-tool", module+"/cmd/gosubc@v0.0.36")
+			if got := run(t, toolsDir, modernBin, "tool"); !strings.Contains(got, module+"/cmd/gosubc\n") {
+				t.Fatalf("gosubc was not registered:\n%s", got)
+			}
+			appMod := read(t, filepath.Join(app, "go.mod"))
+			toolMod := read(t, filepath.Join(toolsDir, "go.mod"))
+			toolSum := read(t, filepath.Join(toolsDir, "go.sum"))
+			handwrittenPath := filepath.Join(app, "legacy", "handwritten.go")
+			handwritten := read(t, handwrittenPath)
+			directivePath := filepath.Join(app, "generation", "generate.go")
+			directive := read(t, directivePath)
+			var projectCommit string
+			if isolated {
+				git := func(args ...string) string {
+					t.Helper()
+					cmd := exec.Command("git", args...)
+					cmd.Dir = app
+					output, err := cmd.CombinedOutput()
+					if err != nil {
+						t.Fatalf("git %v: %v\n%s", args, err, output)
+					}
+					return strings.TrimSpace(string(output))
+				}
+				git("init", "--quiet")
+				git("add", "go.mod")
+				git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Application module")
+				projectCommit = git("rev-parse", "HEAD")
+			}
+
+			generate := func() {
+				if isolated {
+					run(t, toolsDir, modernBin, "tool", "gosubc", "generate", "--dir", "../app", "--path", "commands", "--config", "../app/generation/generate.mdc", "--project-provenance=true")
+				} else {
+					run(t, filepath.Join(app, "generation"), modernBin, "generate", ".")
+				}
+			}
+			snapshot := func() map[string]string {
+				contents := make(map[string]string)
+				root := filepath.Join(app, "cmd")
+				err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+					if err == nil && !entry.IsDir() {
+						contents[path] = read(t, path)
+					}
+					return err
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return contents
+			}
+			generate()
+			first := snapshot()
+			generate()
+			if !reflect.DeepEqual(first, snapshot()) {
+				t.Fatal("generated files changed on the second invocation")
+			}
+			main := read(t, filepath.Join(app, "cmd", "greeting", "main.go"))
+			if strings.Contains(main, "//go:generate") || !strings.Contains(main, "(devel)") {
+				t.Fatalf("expected checkout provenance without a nested directive:\n%s", main)
+			}
+			if isolated && !strings.Contains(main, projectCommit) {
+				t.Fatalf("generated provenance did not record application commit %s:\n%s", projectCommit, main)
+			}
+			if !isolated && !strings.Contains(read(t, filepath.Join(app, "cmd", "AGENTS.md")), "go generate ./generation") {
+				t.Fatal("project regeneration command is missing from generated guidance")
+			}
+			if read(t, handwrittenPath) != handwritten || read(t, directivePath) != directive {
+				t.Fatal("generation changed a handwritten source file")
+			}
+
+			appBin := modernBin
+			if isolated {
+				find := exec.Command(filepath.Join(modernBin, "go"), "env", "GOROOT")
+				find.Dir = app
+				find.Env = append(os.Environ(), "GOTOOLCHAIN=go1.22.12")
+				location, err := find.CombinedOutput()
+				if err != nil {
+					t.Fatalf("select Go 1.22.12: %v\n%s", err, location)
+				}
+				appBin = filepath.Join(strings.TrimSpace(string(location)), "bin")
+				if version := run(t, app, appBin, "version"); !strings.HasPrefix(version, "go version go1.22.12 ") {
+					t.Fatalf("expected the independent Go 1.22 compiler, got %q", version)
+				} else {
+					t.Log(strings.TrimSpace(version))
+				}
+				if _, err := os.Stat(filepath.Join(app, "go.sum")); !os.IsNotExist(err) {
+					t.Fatalf("isolated generation created go.sum or failed to inspect it: %v", err)
+				}
+			}
+			run(t, app, appBin, "test", "./...")
+			if got := run(t, app, appBin, "run", "./cmd/greeting", "hello", "-name", "Codex"); got != wantGreeting {
+				t.Fatalf("greeting output = %q, want %q", got, wantGreeting)
+			}
+			if deps := run(t, app, appBin, "list", "-deps", "./cmd/greeting"); strings.Contains(deps, module) {
+				t.Fatalf("generated application imports the generator:\n%s", deps)
+			}
+			if read(t, filepath.Join(app, "go.mod")) != appMod || read(t, filepath.Join(toolsDir, "go.mod")) != toolMod ||
+				read(t, filepath.Join(toolsDir, "go.sum")) != toolSum {
+				t.Fatal("generation or compilation modified module metadata")
+			}
+		})
 	}
 }
 
