@@ -1416,6 +1416,17 @@ go run github.com/arran4/go-subcommand/cmd/gosubc generate --replace-template "c
 
 Contributions are welcome! If you find a bug or have a feature request, please open an issue on our [GitHub repository](https://github.com/arran4/go-subcommand).
 
+To build the documentation, install [Hugo 0.170 or newer](https://gohugo.io/installation/) and put [standalone Dart Sass 1.109.0](https://github.com/sass/dart-sass/releases/tag/1.109.0) on your `PATH`. CI uses the latest Hugo and verifies the pinned Dart Sass download.
+
+```sh
+git submodule update --init --recursive docs/themes/book
+hugo version
+sass --version
+(cd docs && hugo --minify)
+```
+
+Hugo writes the site to `docs/public/`. Documentation pull requests build the site for validation. Pushes to the default branch deploy it to GitHub Pages.
+
 ## License
 
 This project is licensed under the **BSD 3-Clause License**. See the [LICENSE](LICENSE) file for details.
