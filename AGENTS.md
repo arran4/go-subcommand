@@ -21,7 +21,7 @@ The `gosubc` command line tool (`cmd/gosubc`) is self-hosting: it uses the libra
 *   **Regenerating `gosubc`:**
     The code in `cmd/gosubc` is generated. To update it and clear existing generated files safely (version-safe), run:
     ```bash
-    go run ./cmd/gosubc generate --clean --project-provenance=false --timestamp=false
+    go run ./cmd/gosubc generate --clean --project-provenance=false --timestamp=false --prov-version '(devel)'
     ```
     This command runs the *current* CLI code to parse the *current* project sources, clean version-marked generated files, and regenerate the `cmd/gosubc/*.go` files.
 

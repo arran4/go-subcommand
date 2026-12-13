@@ -8,7 +8,7 @@ import (
 )
 
 // Regenerate with gosubc from the containing checkout.
-//go:generate go -C ../.. run ./cmd/gosubc generate --dir examples/mixed --cli-parser gnu --clean --project-provenance=false --timestamp=false --regenerate-command "go generate ."
+//go:generate go -C ../.. run ./cmd/gosubc generate --dir examples/mixed --cli-parser gnu --clean --project-provenance=false --timestamp=false --prov-version "(devel)" --regenerate-command "go generate ."
 
 // Tag distinguishes a label from a positional string in the mixed tail.
 type Tag string

@@ -50,7 +50,7 @@ Contributors regenerating gosubc itself can run the generator directly from the
 go-subcommand checkout.
 
 ```sh
-go run ./cmd/gosubc generate --clean --project-provenance=false --timestamp=false
+go run ./cmd/gosubc generate --clean --project-provenance=false --timestamp=false --prov-version '(devel)'
 ```
 
 Continue with [Getting started](../../usage/getting-started/).

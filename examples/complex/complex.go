@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-//go:generate go -C ../.. run ./cmd/gosubc generate --dir examples/complex --clean --project-provenance=false --timestamp=false
+//go:generate go -C ../.. run ./cmd/gosubc generate --dir examples/complex --clean --project-provenance=false --timestamp=false --prov-version "(devel)"
 
 // TopLevel is a subcommand `complex toplevel` -- A top level command
 //

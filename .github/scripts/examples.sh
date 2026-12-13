@@ -10,14 +10,14 @@ case "${1:-}" in
     trap 'rm -rf "$tools_dir"' EXIT
     go build -o "$tools_dir/gosubc" ./cmd/gosubc
     export SOURCE_DATE_EPOCH=
-    "$tools_dir/gosubc" generate --clean --project-provenance=false --timestamp=false
+    "$tools_dir/gosubc" generate --clean --project-provenance=false --timestamp=false --prov-version '(devel)'
 
     for module in examples/*/go.mod; do
       example=${module%/go.mod}
       echo "Generating $example"
       (
         cd "$example"
-        options=(--clean --project-provenance=false --timestamp=false)
+        options=(--clean --project-provenance=false --timestamp=false --prov-version '(devel)')
         case "$example" in
           examples/basic1) options+=(--man-dir man) ;;
           examples/io_types|examples/issue185|examples/issue455)

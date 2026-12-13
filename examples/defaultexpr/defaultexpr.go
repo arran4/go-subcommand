@@ -6,7 +6,7 @@ import (
 	"runtime"
 )
 
-//go:generate go -C ../.. run ./cmd/gosubc generate --dir examples/defaultexpr --clean --project-provenance=false --timestamp=false
+//go:generate go -C ../.. run ./cmd/gosubc generate --dir examples/defaultexpr --clean --project-provenance=false --timestamp=false --prov-version "(devel)"
 
 var (
 	_ = math.MaxInt32

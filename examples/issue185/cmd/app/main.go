@@ -6,7 +6,7 @@ import "os"
 
 // Provenance
 var (
-	GeneratorVersion = "v0.0.36"
+	GeneratorVersion = "(devel)"
 	GeneratedAt      = ""
 	ProjectCommit    = ""
 )
