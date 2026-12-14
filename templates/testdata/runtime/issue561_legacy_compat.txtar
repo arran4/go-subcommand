@@ -340,23 +340,9 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewCustom() })
-		c.Commands["custom"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewDb() })
-		c.Commands["db"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewRun() })
-		c.Commands["run"] = subCmd
-
-	}
+	c.Commands["custom"] = NewLazyCommand(func() Cmd { return c.NewCustom() })
+	c.Commands["db"] = NewLazyCommand(func() Cmd { return c.NewDb() })
+	c.Commands["run"] = NewLazyCommand(func() Cmd { return c.NewRun() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -1202,18 +1188,8 @@ func (c *RootCmd) NewDb() *Db {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewDbReport() })
-		v.SubCommands["report"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewDbSwap() })
-		v.SubCommands["swap"] = subCmd
-
-	}
-
+	v.SubCommands["report"] = NewLazyCommand(func() Cmd { return v.NewDbReport() })
+	v.SubCommands["swap"] = NewLazyCommand(func() Cmd { return v.NewDbSwap() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

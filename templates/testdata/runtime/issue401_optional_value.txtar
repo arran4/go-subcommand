@@ -441,47 +441,13 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewConvert() })
-		c.Commands["convert"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewCustom() })
-		c.Commands["custom"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewNumeric() })
-		c.Commands["numeric"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewPointers() })
-		c.Commands["pointers"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewScalar() })
-		c.Commands["scalar"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewScope() })
-		c.Commands["scope"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewSlices() })
-		c.Commands["slices"] = subCmd
-
-	}
+	c.Commands["convert"] = NewLazyCommand(func() Cmd { return c.NewConvert() })
+	c.Commands["custom"] = NewLazyCommand(func() Cmd { return c.NewCustom() })
+	c.Commands["numeric"] = NewLazyCommand(func() Cmd { return c.NewNumeric() })
+	c.Commands["pointers"] = NewLazyCommand(func() Cmd { return c.NewPointers() })
+	c.Commands["scalar"] = NewLazyCommand(func() Cmd { return c.NewScalar() })
+	c.Commands["scope"] = NewLazyCommand(func() Cmd { return c.NewScope() })
+	c.Commands["slices"] = NewLazyCommand(func() Cmd { return c.NewSlices() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

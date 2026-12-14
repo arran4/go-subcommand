@@ -327,15 +327,19 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		return nil
 	}
 	{{end}}
-	{{range .SubCommands}}
+	{{- range .SubCommands }}
+	{{- if .Aliases }}
 	{
 		subCmd := NewLazyCommand(func() Cmd { return c.{{.ConstructorMethodName}}() })
 		c.Commands["{{.SubCommandName | lower}}"] = subCmd
-		{{range .Aliases}}
+		{{- range .Aliases }}
 		c.Commands["{{. | lower}}"] = subCmd
-		{{end}}
+		{{- end }}
 	}
-	{{end -}}
+	{{- else }}
+	c.Commands["{{.SubCommandName | lower}}"] = NewLazyCommand(func() Cmd { return c.{{.ConstructorMethodName}}() })
+	{{- end }}
+	{{- end }}
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -620,16 +624,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
  {{dispatchLocalName . "dispatcher"}}, {{dispatchLocalName . "ok"}} := c.{{.DispatcherFieldName}}.(interface { {{.DispatchMethod}}{{dispatchSignature .}} })
  if !{{dispatchLocalName . "ok"}} { return &ErrDispatcherMethodNotImplemented{Command: "{{.ActionCanonicalPath}}", Method: "{{.DispatchMethod}}"} }
  {{- end}}
-	{{- template "mixed_commit" . }}
-
-	{{- if eq .ResolvedCLIParser "plus-minus" }}
-	if err := c.commitAll(); err != nil {
-		return err
-	}
-	{{- end }}
-	{{- if .MixedMode }}
-	}
-	{{- end }}
+	{{- template "mixed_commit" (list . (eq .ResolvedCLIParser "plus-minus")) }}
 	{{- if $hasStagedFlags }}
 	for _, fn := range stagedIO {
 		if err := fn(); err != nil {

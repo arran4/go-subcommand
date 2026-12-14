@@ -223,11 +223,7 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewChild() })
-		c.Commands["child"] = subCmd
-
-	}
+	c.Commands["child"] = NewLazyCommand(func() Cmd { return c.NewChild() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

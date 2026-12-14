@@ -266,59 +266,15 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewFooBar() })
-		c.Commands["foobar"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewBar() })
-		c.Commands["bar"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewBaz() })
-		c.Commands["baz"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewDeep() })
-		c.Commands["deep"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewFoo() })
-		c.Commands["foo"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewFooBar2() })
-		c.Commands["foo-bar"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewFooBar3() })
-		c.Commands["foo_bar"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewLazy() })
-		c.Commands["lazy"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewUser() })
-		c.Commands["user"] = subCmd
-
-	}
+	c.Commands["foobar"] = NewLazyCommand(func() Cmd { return c.NewFooBar() })
+	c.Commands["bar"] = NewLazyCommand(func() Cmd { return c.NewBar() })
+	c.Commands["baz"] = NewLazyCommand(func() Cmd { return c.NewBaz() })
+	c.Commands["deep"] = NewLazyCommand(func() Cmd { return c.NewDeep() })
+	c.Commands["foo"] = NewLazyCommand(func() Cmd { return c.NewFoo() })
+	c.Commands["foo-bar"] = NewLazyCommand(func() Cmd { return c.NewFooBar2() })
+	c.Commands["foo_bar"] = NewLazyCommand(func() Cmd { return c.NewFooBar3() })
+	c.Commands["lazy"] = NewLazyCommand(func() Cmd { return c.NewLazy() })
+	c.Commands["user"] = NewLazyCommand(func() Cmd { return c.NewUser() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

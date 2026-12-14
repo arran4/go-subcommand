@@ -323,41 +323,12 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewCommandIo() })
-		c.Commands["command-io"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewNewRootWithContext2() })
-		c.Commands["new-root-with-context"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewNewRootWithOptions2() })
-		c.Commands["new-root-with-options"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewRootOptions2() })
-		c.Commands["root-options"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewSubA() })
-		c.Commands["sub-a"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewSubB() })
-		c.Commands["sub-b"] = subCmd
-
-	}
+	c.Commands["command-io"] = NewLazyCommand(func() Cmd { return c.NewCommandIo() })
+	c.Commands["new-root-with-context"] = NewLazyCommand(func() Cmd { return c.NewNewRootWithContext2() })
+	c.Commands["new-root-with-options"] = NewLazyCommand(func() Cmd { return c.NewNewRootWithOptions2() })
+	c.Commands["root-options"] = NewLazyCommand(func() Cmd { return c.NewRootOptions2() })
+	c.Commands["sub-a"] = NewLazyCommand(func() Cmd { return c.NewSubA() })
+	c.Commands["sub-b"] = NewLazyCommand(func() Cmd { return c.NewSubB() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

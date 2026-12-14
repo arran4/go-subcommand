@@ -152,67 +152,20 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewFormat() })
-		c.Commands["format"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewFormatSourceComments() })
-		c.Commands["format-source-comments"] = subCmd
-
-	}
-
+	c.Commands["format"] = NewLazyCommand(func() Cmd { return c.NewFormat() })
+	c.Commands["format-source-comments"] = NewLazyCommand(func() Cmd { return c.NewFormatSourceComments() })
 	{
 		subCmd := NewLazyCommand(func() Cmd { return c.NewGenerate() })
 		c.Commands["generate"] = subCmd
-
 		c.Commands["gen"] = subCmd
-
 	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewGoreleaser() })
-		c.Commands["goreleaser"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewList() })
-		c.Commands["list"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewScan() })
-		c.Commands["scan"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewSkill() })
-		c.Commands["skill"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewSyntax() })
-		c.Commands["syntax"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewTemplate() })
-		c.Commands["template"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewValidate() })
-		c.Commands["validate"] = subCmd
-
-	}
+	c.Commands["goreleaser"] = NewLazyCommand(func() Cmd { return c.NewGoreleaser() })
+	c.Commands["list"] = NewLazyCommand(func() Cmd { return c.NewList() })
+	c.Commands["scan"] = NewLazyCommand(func() Cmd { return c.NewScan() })
+	c.Commands["skill"] = NewLazyCommand(func() Cmd { return c.NewSkill() })
+	c.Commands["syntax"] = NewLazyCommand(func() Cmd { return c.NewSyntax() })
+	c.Commands["template"] = NewLazyCommand(func() Cmd { return c.NewTemplate() })
+	c.Commands["validate"] = NewLazyCommand(func() Cmd { return c.NewValidate() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
