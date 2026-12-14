@@ -35,4 +35,4 @@ Flags:
     {{formatFlagRow 74 24 "-h, --help" "" "Print this help message"}}
 
 Positional Arguments:
-    {{formatHelpRow 13 "[overlays...]" "Supply template layers using and ."}}
+    {{formatHelpRow 13 "[overlays...]" "Supply template layers through the two overlay flags."}}

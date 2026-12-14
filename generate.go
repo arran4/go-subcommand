@@ -2134,7 +2134,7 @@ type TemplateDirectory string
 //	regenerationCommand: --regenerate-command (default: "") Project pinned regeneration command for generated AGENTS.md
 //	configPath:        --config (default: "") Optional generation configuration file.
 //	explicit:          (flag presence) Explicitly supplied parameters, keyed by Go parameter name.
-//	overlays: Supply template layers using --replace-template and --template-dir.
+//	overlays: Supply template layers through the two overlay flags.
 func GenerateCLIWithTemplateLayers(dir string, manDir string, parserName string, cliParser string, separateDispatch bool, dispatcherPackage string, paths []string, recursive bool, force bool, clean bool, inspectTemplates bool, strictTemplates bool, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string, configPath string, explicit map[string]bool, overlays ...any) error {
 	request := generationTemplates{options: templateOverlayOptions{strict: strictTemplates}}
 	if inspectTemplates {
