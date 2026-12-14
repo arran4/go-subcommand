@@ -3,7 +3,6 @@ package go_subcommand
 import (
 	"bytes"
 	"embed"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/format"
@@ -32,8 +31,6 @@ import (
 
 //go:embed templates
 var TemplatesFS embed.FS
-
-var templates *template.Template
 
 // FileWriter interface allows mocking file system writes
 type FileWriter interface {
@@ -621,26 +618,35 @@ func validateUnmatchedArgvParser(params []*model.FunctionParameter, backend, com
 // GenerateWithFS generates code using provided FS and Writer. Optional variadic args ops can provide custom dependencies such as readFS (fs.FS).
 func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string, parserName string, options *parsers.ParseOptions, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, provVersion string, provCommit string, provDate string, ops ...any) error {
 
-	hasFS := false
-
+	request := generationTemplates{
+		sources: templateSources(replaceTemplates, ""),
+		options: templateOverlayOptions{readFS: inputFS, log: os.Stderr},
+	}
+	var explicitFS bool
 	for _, opt := range ops {
-		if _, ok := opt.(fs.FS); ok {
-			hasFS = true
-			break
+		switch value := opt.(type) {
+		case fs.FS:
+			if !explicitFS && value != nil {
+				request.options.readFS = value
+				explicitFS = true
+			}
+		case generationTemplates:
+			request = value
 		}
 	}
-	if !hasFS && inputFS != nil {
-		ops = append(ops, inputFS)
-	}
 
-	overlayFS, err := buildOverlayFS(TemplatesFS, replaceTemplates, ops...)
+	resolved, err := resolveTemplateLayers(TemplatesFS, request.sources, request.options)
 	if err != nil {
-		return fmt.Errorf("failed to build templates overlay: %w", err)
-	}
-
-	if err := initTemplates(overlayFS); err != nil {
 		return err
 	}
+	tmpl, err := ParseTemplates(resolved.fs)
+	if err != nil {
+		return err
+	}
+	if request.inspect != nil {
+		return resolved.writeOrigins(request.inspect)
+	}
+	renderer := templateRenderer{tmpl}
 
 	p, err := parsers.Get(parserName)
 	if err != nil {
@@ -690,7 +696,11 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 	if err := validateGeneratedGoVersion(dataModel.GoVersion); err != nil {
 		return err
 	}
-	prov := GetProvenance(replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate)
+	resolvedSources := make([]string, 0, len(request.sources))
+	for _, source := range request.sources {
+		resolvedSources = append(resolvedSources, source.value)
+	}
+	prov := GetProvenance(resolvedSources, projectProvenance, timestamp, provVersion, provCommit, provDate)
 	dataModel.Provenance = &prov
 
 	collector := NewCollectingFileWriter()
@@ -730,10 +740,10 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		cmdOutDir := filepath.Join(dir, "cmd", cmd.MainCmdName)
 		assignUsageFileNames(cmd.MainCmdName, cmd.SubCommands)
 		configureMixedHelp(cmd)
-		if err := generateFile(collector, cmdOutDir, "main.go", "main.go.gotmpl", cmd, true); err != nil {
+		if err := renderer.generateFile(collector, cmdOutDir, "main.go", "main.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
-		if err := generateFile(collector, cmdOutDir, "process.go", "process.go.gotmpl", cmd, true); err != nil {
+		if err := renderer.generateFile(collector, cmdOutDir, "process.go", "process.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
 		if cmd.Separated() {
@@ -741,43 +751,43 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 			if err != nil {
 				return err
 			}
-			if err := generateFile(collector, cmdOutDir, "dispatcher.go", "dispatcher.go.gotmpl", adapter, true); err != nil {
+			if err := renderer.generateFile(collector, cmdOutDir, "dispatcher.go", "dispatcher.go.gotmpl", adapter, true); err != nil {
 				return err
 			}
 			cmdOutDir = filepath.Join(cmdOutDir, cmd.GeneratedPackageName)
 		}
-		if err := generateFile(collector, cmdOutDir, "root.go", "root.go.gotmpl", cmd, true); err != nil {
+		if err := renderer.generateFile(collector, cmdOutDir, "root.go", "root.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
 		if cmd.MixedTree() {
-			if err := generateFile(collector, filepath.Join(dir, "cmd"), "unmatched.go", "unmatched.go.gotmpl", cmd, true); err != nil {
+			if err := renderer.generateFile(collector, filepath.Join(dir, "cmd"), "unmatched.go", "unmatched.go.gotmpl", cmd, true); err != nil {
 				return err
 			}
 		}
-		if err := generateFile(collector, filepath.Join(dir, "cmd"), "errors.go", "errors.go.gotmpl", cmd, true); err != nil {
+		if err := renderer.generateFile(collector, filepath.Join(dir, "cmd"), "errors.go", "errors.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
-		if err := generateFile(collector, cmdOutDir, "flag_helpers.go", "flag_helpers.go.gotmpl", cmd, true); err != nil {
+		if err := renderer.generateFile(collector, cmdOutDir, "flag_helpers.go", "flag_helpers.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
 		if cmd.MixedTree() {
-			if err := generateFile(collector, cmdOutDir, "mixed.go", "mixed.go.gotmpl", cmd, true); err != nil {
+			if err := renderer.generateFile(collector, cmdOutDir, "mixed.go", "mixed.go.gotmpl", cmd, true); err != nil {
 				return err
 			}
 		}
 		if commandUsesPlusMinus(cmd) || cmd.MixedTree() {
-			if err := generateFile(collector, cmdOutDir, "plus_minus.go", "plus_minus.go.gotmpl", cmd, true); err != nil {
+			if err := renderer.generateFile(collector, cmdOutDir, "plus_minus.go", "plus_minus.go.gotmpl", cmd, true); err != nil {
 				return err
 			}
 		}
-		if err := generateFile(collector, filepath.Join(dir, "cmd"), "AGENTS.md", "agents.md.gotmpl", cmd, false); err != nil {
+		if err := renderer.generateFile(collector, filepath.Join(dir, "cmd"), "AGENTS.md", "agents.md.gotmpl", cmd, false); err != nil {
 			return err
 		}
-		if err := generateFile(collector, cmdOutDir, "root_test.go", "root_test.go.gotmpl", cmd, true); err != nil {
+		if err := renderer.generateFile(collector, cmdOutDir, "root_test.go", "root_test.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
 		cmdTemplatesDir := filepath.Join(dir, "cmd", cmd.MainCmdName, "templates")
-		if err := generateFile(collector, cmdTemplatesDir, "templates.go", "templates.go.gotmpl", cmd, true); err != nil {
+		if err := renderer.generateFile(collector, cmdTemplatesDir, "templates.go", "templates.go.gotmpl", cmd, true); err != nil {
 			return err
 		}
 		rootUsage := &model.SubCommand{
@@ -797,16 +807,16 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 			SubCommandName:         "",
 			ResolvedCLIParser:      cmd.ResolvedCLIParser,
 		}
-		if err := generateFile(collector, cmdTemplatesDir, rootUsage.UsageFileName, "usage.txt.gotmpl", rootUsage, false); err != nil {
+		if err := renderer.generateFile(collector, cmdTemplatesDir, rootUsage.UsageFileName, "usage.txt.gotmpl", rootUsage, false); err != nil {
 			return err
 		}
 		if manDir != "" {
-			if err := generateFile(collector, manDir, sanitizeManFileName(cmd.MainCmdName, ""), "man.gotmpl", rootUsage, false); err != nil {
+			if err := renderer.generateFile(collector, manDir, sanitizeManFileName(cmd.MainCmdName, ""), "man.gotmpl", rootUsage, false); err != nil {
 				return err
 			}
 		}
 		for _, subCmd := range cmd.SubCommands {
-			if err := generateSubCommandFiles(collector, cmdOutDir, cmdTemplatesDir, manDir, subCmd); err != nil {
+			if err := renderer.generateSubCommandFiles(collector, cmdOutDir, cmdTemplatesDir, manDir, subCmd); err != nil {
 				return err
 			}
 		}
@@ -962,25 +972,25 @@ func subCommandFileBaseName(subCmd *model.SubCommand) string {
 	return fileName
 }
 
-func generateSubCommandFiles(writer FileWriter, cmdOutDir, cmdTemplatesDir, manDir string, subCmd *model.SubCommand) error {
+func (renderer templateRenderer) generateSubCommandFiles(writer FileWriter, cmdOutDir, cmdTemplatesDir, manDir string, subCmd *model.SubCommand) error {
 	fileName := subCommandFileBaseName(subCmd)
-	if err := generateFile(writer, cmdOutDir, fileName+".go", "cmd.go.gotmpl", subCmd, true); err != nil {
+	if err := renderer.generateFile(writer, cmdOutDir, fileName+".go", "cmd.go.gotmpl", subCmd, true); err != nil {
 		return err
 	}
-	if err := generateFile(writer, cmdOutDir, fileName+"_test.go", "cmd_test.go.gotmpl", subCmd, true); err != nil {
+	if err := renderer.generateFile(writer, cmdOutDir, fileName+"_test.go", "cmd_test.go.gotmpl", subCmd, true); err != nil {
 		return err
 	}
-	if err := generateFile(writer, cmdTemplatesDir, subCmd.UsageFileName, "usage.txt.gotmpl", subCmd, false); err != nil {
+	if err := renderer.generateFile(writer, cmdTemplatesDir, subCmd.UsageFileName, "usage.txt.gotmpl", subCmd, false); err != nil {
 		return err
 	}
 	if manDir != "" {
 		manFileName := sanitizeManFileName(subCmd.MainCmdName, subCmd.SubCommandSequence())
-		if err := generateFile(writer, manDir, manFileName, "man.gotmpl", subCmd, false); err != nil {
+		if err := renderer.generateFile(writer, manDir, manFileName, "man.gotmpl", subCmd, false); err != nil {
 			return err
 		}
 	}
 	for _, s := range subCmd.SubCommands {
-		if err := generateSubCommandFiles(writer, cmdOutDir, cmdTemplatesDir, manDir, s); err != nil {
+		if err := renderer.generateSubCommandFiles(writer, cmdOutDir, cmdTemplatesDir, manDir, s); err != nil {
 			return err
 		}
 	}
@@ -1007,11 +1017,6 @@ func parse(dir string, parserName string, options *parsers.ParseOptions, ops ...
 		return nil, err
 	}
 	return p.Parse(fsys, ".", options)
-}
-func initTemplates(fsys fs.FS) error {
-	var err error
-	templates, err = ParseTemplates(fsys)
-	return err
 }
 
 var usageTemplateDelimsReplacer = strings.NewReplacer(
@@ -1069,45 +1074,36 @@ func ParseTemplates(fsys fs.FS) (*template.Template, error) {
 		"isDefaultExpression": isDefaultExpression,
 	})
 
-	var parseFS func(currentFS fs.FS) error
-	parseFS = func(currentFS fs.FS) error {
-		if ofs, ok := currentFS.(*overlayFS); ok {
-			if err := parseFS(ofs.base); err != nil {
+	var parseFS func(fs.FS, map[string]string) error
+	parseFS = func(currentFS fs.FS, locations map[string]string) error {
+		if layer, ok := currentFS.(*overlayFS); ok {
+			if err := parseFS(layer.base, nil); err != nil {
 				return err
 			}
-			return parseFS(ofs.overlay)
+			return parseFS(layer.overlay, layer.locations)
 		}
 
-		var patterns []string
-		err := fs.WalkDir(currentFS, "templates", func(path string, d fs.DirEntry, err error) error {
-			if err != nil {
-				return err
-			}
-			if !d.IsDir() && strings.HasSuffix(path, ".gotmpl") {
-				patterns = append(patterns, path)
-			}
-			return nil
-		})
+		names, err := templateFiles(currentFS)
 		if err != nil {
-			// Some overlays might not have a full templates/ tree, ignore not found errors
-			if os.IsNotExist(err) || errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			// Wait, the walk dir will fail if it's not a folder, we can just walk the root ""
-			return fmt.Errorf("error walking templates: %w", err)
+			return fmt.Errorf("walk templates: %w", err)
 		}
-
-		if len(patterns) > 0 {
-			var parseErr error
-			tmpl, parseErr = tmpl.ParseFS(currentFS, patterns...)
-			if parseErr != nil {
-				return fmt.Errorf("error parsing templates: %w", parseErr)
+		for _, name := range names {
+			source := locations[name]
+			if source == "" {
+				source = name
+			}
+			content, err := fs.ReadFile(currentFS, name)
+			if err != nil {
+				return fmt.Errorf("read template %s from %s: %w", name, source, err)
+			}
+			if _, err := tmpl.New(filepath.Base(name)).Parse(string(content)); err != nil {
+				return fmt.Errorf("parse template %s from %s: %w", name, source, err)
 			}
 		}
 		return nil
 	}
 
-	err := parseFS(fsys)
+	err := parseFS(fsys, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1939,11 +1935,15 @@ func validateGeneratedGoVersion(version string) error {
 	return nil
 }
 
-func generateFile(writer FileWriter, dir, fileName, templateName string, data interface{}, formatCode bool) error {
+type templateRenderer struct {
+	templates *template.Template
+}
+
+func (renderer templateRenderer) generateFile(writer FileWriter, dir, fileName, templateName string, data interface{}, formatCode bool) error {
 	restore := prepareGeneratedIdentifiers(data, templateName)
 	defer restore()
 	var buf bytes.Buffer
-	if err := templates.ExecuteTemplate(&buf, templateName, data); err != nil {
+	if err := renderer.templates.ExecuteTemplate(&buf, templateName, data); err != nil {
 		return fmt.Errorf("failed to execute template %s: %w", templateName, err)
 	}
 
@@ -2049,7 +2049,12 @@ type GenerateCLIOptions struct {
 // GenerateCLIConfiguredWithOptions performs code generation with typed options and explicit flag overrides.
 // It never reads ambient process arguments (os.Args).
 func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
+	return generateCLIConfigured(opts, generationTemplates{})
+}
+
+func generateCLIConfigured(opts GenerateCLIOptions, request generationTemplates) error {
 	var declarations []parsers.CommandDeclaration
+	var replacementsOrigin string
 	values := generateCLIValues{
 		separateDispatch:  opts.SeparateDispatch,
 		dispatcherPackage: opts.DispatcherPackage,
@@ -2075,8 +2080,12 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 			return err
 		}
 		values.applyConfig(config, opts.ExplicitFlags)
+		if config.ReplaceTemplates != nil && !isExplicit(opts.ExplicitFlags, "replace-template", "replaceTemplates") {
+			replacementsOrigin = "config " + opts.ConfigPath
+		}
 		declarations = config.CommandDeclarations
 	}
+	request.sources = append(templateSources(values.replaceTemplates, replacementsOrigin), request.sources...)
 	return generateCLIWithOptions(values.dir, values.manDir, values.parserName, values.paths, values.recursive, values.force, values.clean, values.replaceTemplates, values.projectProvenance, values.timestamp, values.provVersion, values.provCommit, values.provDate, GenerateOptions{
 		CommandDeclarations: declarations,
 		SeparateDispatch:    values.separateDispatch,
@@ -2084,20 +2093,22 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 		CLIParser:           values.cliParser,
 		SuppressGoGenerate:  !values.emitGoGenerate,
 		RegenerationCommand: opts.RegenerationCommand,
-	})
+	}, request)
 }
 
-// GenerateCLIConfiguredDispatchAction is a subcommand `gosubc generate` generates the subcommand code
+// TemplateReplacement is a file override, directory or TXTAR overlay argument.
+type TemplateReplacement string
+
+// TemplateDirectory is a directory-only template overlay argument.
+type TemplateDirectory string
+
+// GenerateCLIWithTemplateLayers is a subcommand `gosubc generate` generates the subcommand code
 // Aliases: gen
 //
-// This command supports customizing templates via the --replace-template flag.
-// You can provide multiple replacements in the following formats:
+// Apply template overlays in argument order. Each later layer takes precedence.
 //
-//	--replace-template <alias>=<file>    Replace a specific template by its alias (e.g., usage=myusage.gotmpl)
-//	--replace-template <folder>          Overlay a folder containing templates onto the default templates
-//	--replace-template <txtar>           Overlay a txtar archive containing templates
-//
-// Available aliases for individual file replacement include 'usage' (for usage.txt.gotmpl), 'man' (for man.gotmpl), etc.
+// Use template list to discover the built-in paths and --inspect-templates to
+// see the resolved paths and origins without generating.
 // Flags:
 //
 //	dir:		--dir		(default: ".")		Project root directory containing go.mod
@@ -2110,7 +2121,10 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 //	recursive:	--recursive	(default: true)		Search recursively
 //	force:		--force		(default: false)	Force overwrite of files not generated by gosubc
 //	clean:		--clean		(default: false)	Clean/remove generated files before generating
-//	replaceTemplates:	--replace-template			Replace templates. Formats: <alias>=<file>, <folder>, <txtar>.
+//	replaceTemplate: (as: TemplateReplacement) --replace-template --replaceTemplates Overlay an alias=file, directory or TXTAR.
+//	templateDir: (as: TemplateDirectory) --template-dir Overlay a directory of templates.
+//	inspectTemplates: --inspect-templates (default: false) Validate overlays and print their origins without writing files.
+//	strictTemplates: --strict-templates (default: false) Reject shadowing between explicit overlay layers.
 //	projectProvenance: --project-provenance, --project (default: true) Include target Git metadata in provenance
 //	timestamp:         --timestamp (default: true) Include timestamp in provenance
 //	emitGoGenerate:    --emit-go-generate (default: true) Emit nested //go:generate directive in generated main.go
@@ -2120,6 +2134,48 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 //	regenerationCommand: --regenerate-command (default: "") Project pinned regeneration command for generated AGENTS.md
 //	configPath:        --config (default: "") Optional generation configuration file.
 //	explicit:          (flag presence) Explicitly supplied parameters, keyed by Go parameter name.
+//	overlays: Supply template layers through the two overlay flags.
+func GenerateCLIWithTemplateLayers(dir string, manDir string, parserName string, cliParser string, separateDispatch bool, dispatcherPackage string, paths []string, recursive bool, force bool, clean bool, inspectTemplates bool, strictTemplates bool, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string, configPath string, explicit map[string]bool, overlays ...any) error {
+	request := generationTemplates{options: templateOverlayOptions{strict: strictTemplates}}
+	if inspectTemplates {
+		request.inspect = os.Stdout
+	}
+	for _, overlay := range overlays {
+		switch value := overlay.(type) {
+		case TemplateReplacement:
+			request.sources = append(request.sources, templateSource{value: string(value), origin: "--replace-template"})
+		case TemplateDirectory:
+			request.sources = append(request.sources, templateSource{value: string(value), origin: "--template-dir", directory: true})
+		case string:
+			return fmt.Errorf("unexpected positional argument %q (use --template-dir or --replace-template)", value)
+		default:
+			return fmt.Errorf("invalid template layer %v", overlay)
+		}
+	}
+	return generateCLIConfigured(GenerateCLIOptions{
+		Dir:                 dir,
+		SeparateDispatch:    separateDispatch,
+		DispatcherPackage:   dispatcherPackage,
+		ManDir:              manDir,
+		ParserName:          parserName,
+		CLIParser:           cliParser,
+		Paths:               paths,
+		Recursive:           recursive,
+		Force:               force,
+		Clean:               clean,
+		ProjectProvenance:   projectProvenance,
+		Timestamp:           timestamp,
+		EmitGoGenerate:      emitGoGenerate,
+		RegenerationCommand: regenerationCommand,
+		ProvVersion:         provVersion,
+		ProvCommit:          provCommit,
+		ProvDate:            provDate,
+		ConfigPath:          configPath,
+		ExplicitFlags:       explicit,
+	}, request)
+}
+
+// GenerateCLIConfiguredDispatchAction retains the previous generated command API.
 func GenerateCLIConfiguredDispatchAction(dir string, manDir string, parserName string, cliParser string, separateDispatch bool, dispatcherPackage string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string, configPath string, explicit map[string]bool) error {
 	return GenerateCLIConfiguredWithOptions(GenerateCLIOptions{
 		Dir:                 dir,
@@ -2157,7 +2213,7 @@ func GenerateCLIConfiguredCommand(dir string, manDir string, parserName string, 
 	return GenerateCLIConfiguredAction(dir, manDir, parserName, cliParser, paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, emitGoGenerate, "", provVersion, provCommit, provDate, configPath, nil)
 }
 
-func generateCLIWithOptions(dir string, manDir string, parserName string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, provVersion string, provCommit string, provDate string, options GenerateOptions) error {
+func generateCLIWithOptions(dir string, manDir string, parserName string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, provVersion string, provCommit string, provDate string, options GenerateOptions, requests ...generationTemplates) error {
 	if dir == "." {
 		if _, err := os.Stat("go.mod"); os.IsNotExist(err) {
 			if root, err := findModuleRoot("."); err == nil {
@@ -2165,10 +2221,16 @@ func generateCLIWithOptions(dir string, manDir string, parserName string, paths 
 			}
 		}
 	}
+	request := generationTemplates{sources: templateSources(replaceTemplates, "")}
+	if len(requests) > 0 {
+		request = requests[0]
+	}
+	request.options.baseDir = dir
+	request.options.log = os.Stderr
 	return GenerateWithFS(os.DirFS(dir), &OSFileWriter{}, dir, manDir, parserName, &parsers.ParseOptions{
 		SearchPaths: paths,
 		Recursive:   recursive,
-	}, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, options)
+	}, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, options, request)
 }
 
 func isOwnedGeneratedGo(data []byte) bool {

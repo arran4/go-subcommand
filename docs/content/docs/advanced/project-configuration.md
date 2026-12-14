@@ -29,6 +29,11 @@ package alongside the executable; `dispatcher-package` selects its name
 (default `dispatch`). The Boolean controls the mode independently of the name.
 See [Structural dispatch](../structural-dispatch/) for a complete integration.
 
+**Since version:** unreleased. For template overlays the CLI applies
+`replace-templates` from configuration before the explicitly supplied layers
+in command-line order. See [template overlays](../template-overlays/) for
+resolution, diagnostics and inspection.
+
 Keys ignore case, hyphens and underscores. `version` is an alias for
 `format-version`, and one version declaration is required.
 

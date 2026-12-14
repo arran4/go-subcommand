@@ -4426,7 +4426,8 @@ func TestIssue550Contract_LateHelpNoSideEffects(t *testing.T) {
 }
 
 func TestManPageOnlyUnmatchedArgvOmitsOptions(t *testing.T) {
-	if err := initTemplates(TemplatesFS); err != nil {
+	tmpl, err := ParseTemplates(TemplatesFS)
+	if err != nil {
 		t.Fatal(err)
 	}
 	sub := &model.SubCommand{
@@ -4441,7 +4442,8 @@ func TestManPageOnlyUnmatchedArgvOmitsOptions(t *testing.T) {
 	}
 
 	writer := NewCollectingFileWriter()
-	if err := generateFile(writer, "man", "app-run.1", "man.gotmpl", sub, false); err != nil {
+	renderer := templateRenderer{tmpl}
+	if err := renderer.generateFile(writer, "man", "app-run.1", "man.gotmpl", sub, false); err != nil {
 		t.Fatal(err)
 	}
 	content := string(writer.Files["man/app-run.1"])

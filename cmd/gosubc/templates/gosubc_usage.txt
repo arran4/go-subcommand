@@ -21,6 +21,8 @@ Subcommands:
     {{formatHelpRow $maxSize "template" "Manage generation templates"}}
 {{- if .Recursive}}
     {{formatHelpRow $maxSize "template export" "Exports the built-in templates"}}
+    {{formatHelpRow $maxSize "template extract" "Extracts built-in templates to a directory"}}
     {{formatHelpRow $maxSize "template layout" "Displays the generation template layout"}}
+    {{formatHelpRow $maxSize "template list" "Lists logical template paths"}}
 {{- end}}
     {{formatHelpRow $maxSize "validate" "validates the subcommand code"}}

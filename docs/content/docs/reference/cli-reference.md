@@ -44,6 +44,9 @@ gosubc generate --man-dir man --emit-go-generate=false
 | `--clean` | Remove generator-owned files before regeneration |
 | `--force` | Allow overwriting files not owned by gosubc; use with care |
 | `--replace-template` | Repeatable template alias/file, directory or txtar overlay |
+| `--template-dir` | Repeatable directory-only overlay (unreleased) |
+| `--inspect-templates` | Validate overlays and print origin records without generating (unreleased) |
+| `--strict-templates` | Reject shadowing between explicit overlay layers (unreleased) |
 | `--project-provenance` / `--project` | Include target Git metadata, default true |
 | `--timestamp` | Include generation timestamp, default true |
 | `--emit-go-generate` | Emit nested generation directive, default true |
@@ -52,6 +55,14 @@ gosubc generate --man-dir man --emit-go-generate=false
 | `--config` | Optional versioned project configuration |
 
 **Since version:** v0.0.32 for native project configuration. See [configuration](../../advanced/project-configuration/) for precedence. Use `--timestamp=false --project-provenance=false` when verifying deterministic generated output.
+
+## Templates
+
+`template list` lists logical paths and `template extract --out-dir PATH`
+extracts the built-ins (**Since version:** unreleased). The existing
+`template layout` and `template export --output PATH` commands remain
+available. See [template overlays](../../advanced/template-overlays/) for
+layer order, custom helpers and validation.
 
 ## Inspect and export templates
 
