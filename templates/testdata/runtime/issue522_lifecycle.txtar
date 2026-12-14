@@ -320,11 +320,7 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewAdmin() })
-		c.Commands["admin"] = subCmd
-
-	}
+	c.Commands["admin"] = NewLazyCommand(func() Cmd { return c.NewAdmin() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -669,30 +665,10 @@ func (c *RootCmd) NewAdmin() *Admin {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewAdminAbout() })
-		v.SubCommands["about"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewAdminAudit() })
-		v.SubCommands["audit"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewAdminDelete() })
-		v.SubCommands["delete"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewAdminList() })
-		v.SubCommands["list"] = subCmd
-
-	}
-
+	v.SubCommands["about"] = NewLazyCommand(func() Cmd { return v.NewAdminAbout() })
+	v.SubCommands["audit"] = NewLazyCommand(func() Cmd { return v.NewAdminAudit() })
+	v.SubCommands["delete"] = NewLazyCommand(func() Cmd { return v.NewAdminDelete() })
+	v.SubCommands["list"] = NewLazyCommand(func() Cmd { return v.NewAdminList() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

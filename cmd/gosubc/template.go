@@ -149,18 +149,8 @@ func (c *RootCmd) NewTemplate() *Template {
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewTemplateExport() })
-		v.SubCommands["export"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewTemplateLayout() })
-		v.SubCommands["layout"] = subCmd
-
-	}
-
+	v.SubCommands["export"] = NewLazyCommand(func() Cmd { return v.NewTemplateExport() })
+	v.SubCommands["layout"] = NewLazyCommand(func() Cmd { return v.NewTemplateLayout() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

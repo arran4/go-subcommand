@@ -16,12 +16,12 @@ var ErrUsage = errors.New("invalid command usage")
 type UsageErrorKind string
 
 const (
-	UsageNoCommand UsageErrorKind = "no-command"
-	UsageUnknownCommand UsageErrorKind = "unknown-command"
-	UsageUnknownFlag UsageErrorKind = "unknown-flag"
-	UsageMissingFlagValue UsageErrorKind = "missing-flag-value"
-	UsageInvalidValue UsageErrorKind = "invalid-value"
-	UsageInvalidArguments UsageErrorKind = "invalid-arguments"
+	UsageNoCommand           UsageErrorKind = "no-command"
+	UsageUnknownCommand      UsageErrorKind = "unknown-command"
+	UsageUnknownFlag         UsageErrorKind = "unknown-flag"
+	UsageMissingFlagValue    UsageErrorKind = "missing-flag-value"
+	UsageInvalidValue        UsageErrorKind = "invalid-value"
+	UsageInvalidArguments    UsageErrorKind = "invalid-arguments"
 	UsageMissingRequiredFlag UsageErrorKind = "missing-required-flag"
 )
 
@@ -30,15 +30,19 @@ const (
 // Message is presentation text, never a source of classification.
 type UsageError struct {
 	CommandPath string
-	Flag string
-	Kind UsageErrorKind
-	Err error
-	Message string
+	Flag        string
+	Kind        UsageErrorKind
+	Err         error
+	Message     string
 }
 
 func (e *UsageError) Error() string {
-	if e.Message != "" { return e.Message }
-	if e.Err != nil { return e.Err.Error() }
+	if e.Message != "" {
+		return e.Message
+	}
+	if e.Err != nil {
+		return e.Err.Error()
+	}
 	return ErrUsage.Error()
 }
 

@@ -841,7 +841,6 @@ func (c *Aggregate) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 
@@ -1234,7 +1233,6 @@ func (c *Collect) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 
@@ -1589,18 +1587,8 @@ func (c *RootCmd) NewDeploy() *Deploy {
 	set.StringVar(&v.deployMode, "m", "", "Deploy mode.")
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewDeployRelease() })
-		v.SubCommands["release"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewDeployRollout() })
-		v.SubCommands["rollout"] = subCmd
-
-	}
-
+	v.SubCommands["release"] = NewLazyCommand(func() Cmd { return v.NewDeployRelease() })
+	v.SubCommands["rollout"] = NewLazyCommand(func() Cmd { return v.NewDeployRollout() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -1901,7 +1889,6 @@ func (c *DeployRelease) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 
@@ -2269,7 +2256,6 @@ func (c *DeployRollout) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 
@@ -2794,7 +2780,6 @@ func (c *Effects) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	for _, fn := range stagedIO {
 		if err := fn(); err != nil {
@@ -5024,7 +5009,6 @@ func (c *Optional) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 
@@ -6068,7 +6052,6 @@ func (c *Refactor) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 
@@ -6472,73 +6455,21 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	c.StringVar(&c.rootMode, "mode", "", "Root mode.")
 	c.StringVar(&c.rootMode, "m", "", "Root mode.")
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewAggregate() })
-		c.Commands["aggregate"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewCollect() })
-		c.Commands["collect"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewDeploy() })
-		c.Commands["deploy"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewEffects() })
-		c.Commands["effects"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewLegacy() })
-		c.Commands["legacy"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewOptional() })
-		c.Commands["optional"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewRaw() })
-		c.Commands["raw"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewRefactor() })
-		c.Commands["refactor"] = subCmd
-
-	}
-
+	c.Commands["aggregate"] = NewLazyCommand(func() Cmd { return c.NewAggregate() })
+	c.Commands["collect"] = NewLazyCommand(func() Cmd { return c.NewCollect() })
+	c.Commands["deploy"] = NewLazyCommand(func() Cmd { return c.NewDeploy() })
+	c.Commands["effects"] = NewLazyCommand(func() Cmd { return c.NewEffects() })
+	c.Commands["legacy"] = NewLazyCommand(func() Cmd { return c.NewLegacy() })
+	c.Commands["optional"] = NewLazyCommand(func() Cmd { return c.NewOptional() })
+	c.Commands["raw"] = NewLazyCommand(func() Cmd { return c.NewRaw() })
+	c.Commands["refactor"] = NewLazyCommand(func() Cmd { return c.NewRefactor() })
 	{
 		subCmd := NewLazyCommand(func() Cmd { return c.NewRun() })
 		c.Commands["run"] = subCmd
-
 		c.Commands["r"] = subCmd
-
 	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewShared() })
-		c.Commands["shared"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewVerify() })
-		c.Commands["verify"] = subCmd
-
-	}
+	c.Commands["shared"] = NewLazyCommand(func() Cmd { return c.NewShared() })
+	c.Commands["verify"] = NewLazyCommand(func() Cmd { return c.NewVerify() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -6836,7 +6767,6 @@ func (c *RootCmd) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 	}
@@ -7314,7 +7244,6 @@ func (c *Run) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 
@@ -7976,7 +7905,6 @@ func (c *Shared) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 
@@ -8383,7 +8311,6 @@ func (c *Verify) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 

@@ -137,36 +137,11 @@ func (c *RootCmd) NewSkill() *Skill {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewSkillInspect() })
-		v.SubCommands["inspect"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewSkillInstall() })
-		v.SubCommands["install"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewSkillList() })
-		v.SubCommands["list"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewSkillRemove() })
-		v.SubCommands["remove"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewSkillUpdate() })
-		v.SubCommands["update"] = subCmd
-
-	}
-
+	v.SubCommands["inspect"] = NewLazyCommand(func() Cmd { return v.NewSkillInspect() })
+	v.SubCommands["install"] = NewLazyCommand(func() Cmd { return v.NewSkillInstall() })
+	v.SubCommands["list"] = NewLazyCommand(func() Cmd { return v.NewSkillList() })
+	v.SubCommands["remove"] = NewLazyCommand(func() Cmd { return v.NewSkillRemove() })
+	v.SubCommands["update"] = NewLazyCommand(func() Cmd { return v.NewSkillUpdate() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
