@@ -46,6 +46,40 @@ The first invocation prints `create alice`. The blank line after the metadata-on
 
 Short descriptions follow the command path; later prose provides extended help. Built-in help, usage and version should not execute business actions. See the [examples catalogue](../examples/).
 
+## Aliases and a default help route
+
+**Since version:** supported by v0.0.36.
+
+Save this as `commands.go` in a separate module. The metadata-only root sends
+a bare invocation to the leaf's help. The leaf also has the alias `ls`.
+
+```go
+package commands
+
+import "fmt"
+
+// App is a command `inventory` -- Browse the inventory.
+// Default route: help list
+
+// List is a subcommand `inventory list` -- List inventory.
+// Aliases: ls
+func List() {
+	fmt.Println("apples")
+}
+```
+
+```sh
+go mod init example.com/inventory
+go get -tool github.com/arran4/go-subcommand/cmd/gosubc@v0.0.36
+go tool gosubc generate --emit-go-generate=false
+go run ./cmd/inventory ls
+go run ./cmd/inventory
+```
+
+The alias prints `apples`. A bare invocation starts its help with
+`Usage: inventory list` and leaves the list action uncalled. See
+[command metadata](../../advanced/command-metadata/) for native configuration
+and root-policy restrictions.
 
 ## Action results
 
