@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/txtar"
@@ -13,6 +13,33 @@ import (
 
 // Template is a subcommand `gosubc template` -- Manage generation templates
 func Template() {}
+
+// TemplateList is a subcommand `gosubc template list` -- Lists logical template paths
+//
+// Prints one built-in template path per line in lexical order.
+func TemplateList() error {
+	names, err := templateFiles(TemplatesFS)
+	if err != nil {
+		return fmt.Errorf("list templates: %w", err)
+	}
+	slices.Sort(names)
+	for _, name := range names {
+		if _, err := fmt.Fprintln(os.Stdout, name); err != nil {
+			return fmt.Errorf("write template list: %w", err)
+		}
+	}
+	return nil
+}
+
+// TemplateExtract is a subcommand `gosubc template extract` -- Extracts built-in templates to a directory
+//
+// Flags:
+//
+//	outDir: --out-dir -o (default: "templates") The destination directory.
+//	force: --force (default: false) Replace existing exported template files.
+func TemplateExtract(outDir string, force bool) error {
+	return templateExportWithOptions(outDir, false, force)
+}
 
 // TemplateExport exports built-in templates using the legacy public API.
 func TemplateExport(output string, asTxtar bool) error {
@@ -49,29 +76,20 @@ func templateExportWithOptions(output string, asTxtar bool, force bool) error {
 }
 
 func collectExportedTemplateFiles(templates fs.FS) ([]exportedTemplateFile, error) {
-	var files []exportedTemplateFile
-	err := fs.WalkDir(templates, "templates", func(templatePath string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() {
-			return nil
-		}
-		rel := strings.TrimPrefix(templatePath, "templates/")
-		if rel == "." || rel == "" || strings.HasPrefix(rel, "../") || strings.HasPrefix(rel, "/") {
-			return fmt.Errorf("invalid embedded template path %q", templatePath)
-		}
-		content, err := fs.ReadFile(templates, templatePath)
-		if err != nil {
-			return err
-		}
-		files = append(files, exportedTemplateFile{name: filepath.ToSlash(rel), data: content})
-		return nil
-	})
+	names, err := templateFiles(templates)
 	if err != nil {
 		return nil, err
 	}
-	sort.Slice(files, func(i, j int) bool { return files[i].name < files[j].name })
+	slices.Sort(names)
+	files := make([]exportedTemplateFile, 0, len(names))
+	for _, templatePath := range names {
+		rel := strings.TrimPrefix(templatePath, "templates/")
+		content, err := fs.ReadFile(templates, templatePath)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, exportedTemplateFile{name: rel, data: content})
+	}
 	return files, nil
 }
 

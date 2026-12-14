@@ -298,6 +298,9 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 }
 
 func (c *RootCmd) Execute(args []string) (err error) {
+	if plan := planMixed("gosubc", args); plan != nil {
+		return c.dispatchMixed(plan)
+	}
 	var remainingArgs []string
 	dashDashSeen := false
 	for i := 0; i < len(args); i++ {
@@ -375,4 +378,22 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", remainingArgs[0])
 	}
 	return nil
+}
+
+func (c *RootCmd) dispatchMixed(plan *mixedPlan) error {
+	if len(plan.route) != 0 {
+		next := plan.route[0]
+		plan.route = plan.route[1:]
+		return c.Commands[next]().(interface{ dispatchMixed(*mixedPlan) error }).dispatchMixed(plan)
+	}
+	return fmt.Errorf("invalid mixed invocation for %s", plan.target)
+}
+
+func (c *RootCmd) resetMixed() {
+}
+
+func (c *RootCmd) bindMixed(event mixedEvent, invocationCleanups *[]func() error) (any, func() error, error) {
+	switch event.key.name {
+	}
+	return nil, nil, fmt.Errorf("missing flag binding for %s", event.key.name)
 }
