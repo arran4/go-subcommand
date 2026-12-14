@@ -18,13 +18,13 @@ Go Subcommand (`gosubc`) generates subcommand code for command-line interfaces (
 ```bash
 {{.RegenerationCommand}}
 ```
-{{else}}Use the repository's documented, pinned generation command. Do not use an unpinned `@latest` invocation for reproducible generated output.
+{{else}}Run `go generate .` from the package containing the project-owned directive. For modules that register gosubc as a Go tool, the directive can run `go tool gosubc generate` with the project's existing options. Follow the repository's pinned command if it uses separate tooling.
 {{end}}
 
 ## How it works
 
 1.  **Define Your Commands**: Create a Go file and define a function that will serve as your command. Add a comment above the function.
-2.  **Generate**: Run `gosubc generate` (or via `go generate`).
+2.  **Generate**: Use the project-owned command above.
 3.  **Result**: `gosubc` creates a `cmd/<app-name>` directory containing the generated CLI code.
 
 ## Comment Syntax

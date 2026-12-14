@@ -23,7 +23,7 @@ go generate .
 ## How it works
 
 1.  **Define Your Commands**: Create a Go file and define a function that will serve as your command. Add a comment above the function.
-2.  **Generate**: Run `gosubc generate` (or via `go generate`).
+2.  **Generate**: Use the project-owned command above.
 3.  **Result**: `gosubc` creates a `cmd/<app-name>` directory containing the generated CLI code.
 
 ## Comment Syntax

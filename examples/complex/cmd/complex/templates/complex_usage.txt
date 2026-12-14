@@ -2,11 +2,9 @@
 Usage: complex <subcommand>
 
 Subcommands:
-{{if .Recursive}}
-    another                                  Another top level command
-    toplevel                                 A top level command
-    toplevel nested                          A nested command
-{{else}}
-    another    Another top level command
-    toplevel   A top level command
-{{end}}
+{{ $maxSize := 8 }}{{ if .Recursive }}{{ $maxSize = 15 }}{{ end }}
+    {{formatHelpRow $maxSize "another" "Another top level command"}}
+    {{formatHelpRow $maxSize "toplevel" "A top level command"}}
+{{- if .Recursive}}
+    {{formatHelpRow $maxSize "toplevel nested" "A nested command"}}
+{{- end}}

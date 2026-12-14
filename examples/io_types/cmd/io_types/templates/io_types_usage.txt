@@ -2,12 +2,7 @@
 Usage: io_types <subcommand>
 
 Subcommands:
-{{if .Recursive}}
-    copy-file                                copies a file
-    inspect-file                             inspects an io.Reader
-{{else}}
-    copy-file  copies a file
-    inspect-file inspects an io.Reader
-{{end}}
-    help         Print this help message
-    usage        Print this usage message
+    {{formatHelpRow 12 "copy-file" "copies a file"}}
+    {{formatHelpRow 12 "inspect-file" "inspects an io.Reader"}}
+    {{formatHelpRow 12 "help" "Print this help message"}}
+    {{formatHelpRow 12 "usage" "Print this usage message"}}

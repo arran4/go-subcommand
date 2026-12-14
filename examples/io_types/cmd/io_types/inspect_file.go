@@ -31,26 +31,35 @@ type UsageDataInspectFile struct {
 }
 
 func (c *InspectFile) Usage() {
-	err := executeUsage(os.Stderr, "inspect-file_usage.txt", UsageDataInspectFile{c, false})
+	err := executeUsage(c.outputStderr(), "inspect-file_usage.txt", UsageDataInspectFile{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
+
+func (c *InspectFile) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *InspectFile) commandPath() string { return "io_types inspect-file" }
 
 func (c *InspectFile) UsageRecursive() {
-	err := executeUsage(os.Stderr, "inspect-file_usage.txt", UsageDataInspectFile{c, true})
+	err := executeUsage(c.outputStderr(), "inspect-file_usage.txt", UsageDataInspectFile{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
-func (c *InspectFile) Execute(args []string) error {
+func (c *InspectFile) Execute(args []string) (err error) {
 	var cleanups []func() error
 	defer func() {
 		for i := len(cleanups) - 1; i >= 0; i-- {
-			_ = cleanups[i]()
+			if cerr := cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
 		}
 	}()
+	var stagedIO []func() error
 	var remainingArgs []string
 	dashDashSeen := false
 	for i := 0; i < len(args); i++ {
@@ -78,7 +87,7 @@ func (c *InspectFile) Execute(args []string) error {
 			_ = hasValue
 			switch name {
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -91,7 +100,7 @@ func (c *InspectFile) Execute(args []string) error {
 				}
 				found := false
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {
@@ -100,13 +109,31 @@ func (c *InspectFile) Execute(args []string) error {
 		}
 	}
 
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
+		}
+	}
+
 	if !dashDashSeen && len(remainingArgs) > 0 {
 		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
 			return cmd().Execute(remainingArgs[1:])
 		}
 	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
 	if len(remainingArgs) < 1 {
-		return fmt.Errorf("expected at least 1 positional arguments, got %d", len(remainingArgs))
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
 	}
 	// Handle positional argument file
 	{
@@ -114,7 +141,7 @@ func (c *InspectFile) Execute(args []string) error {
 		if argIndex >= 0 && argIndex < len(remainingArgs) {
 			argVal := remainingArgs[argIndex]
 			if argVal == "-" {
-				c.file = os.Stdin
+				c.file = c.inputStdin()
 			} else {
 				f, err := generatedOpenReader(argVal)
 				if err != nil {
@@ -126,10 +153,15 @@ func (c *InspectFile) Execute(args []string) error {
 		} else {
 		}
 	}
+	for _, fn := range stagedIO {
+		if err := fn(); err != nil {
+			return err
+		}
+	}
 
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
-			return fmt.Errorf("inspect-file failed: %w", err)
+			return err
 		}
 	} else {
 		c.Usage()
@@ -145,22 +177,27 @@ func (c *RootCmd) NewInspectFile() *InspectFile {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
 	v.CommandAction = func(c *InspectFile) error {
 
 		err := app.RunInspectFile(c.file)
 		if err != nil {
+			var exitCode *cmd.ErrExitCode
+			if errors.As(err, &exitCode) {
+				return err
+			}
 			if errors.Is(err, cmd.ErrPrintHelp) {
 				c.Usage()
 				return nil
 			}
 			if errors.Is(err, cmd.ErrHelp) {
-				fmt.Fprintf(os.Stderr, "Use '%s help' for more information.\n", os.Args[0])
+				fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
 				return nil
 			}
-			if e, ok := err.(*cmd.ErrExitCode); ok {
-				return e
+			if errors.Is(err, cmd.ErrUsage) {
+				return err
 			}
 			return fmt.Errorf("inspect-file failed: %w", err)
 		}

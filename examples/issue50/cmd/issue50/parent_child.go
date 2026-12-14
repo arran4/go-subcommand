@@ -6,12 +6,12 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/arran4/go-subcommand/examples/issue50"
-	"github.com/arran4/go-subcommand/examples/issue50/cmd"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
+
+	"github.com/arran4/go-subcommand/examples/issue50"
+	"github.com/arran4/go-subcommand/examples/issue50/cmd"
 )
 
 var _ Cmd = (*ParentChild)(nil)
@@ -19,7 +19,6 @@ var _ Cmd = (*ParentChild)(nil)
 type ParentChild struct {
 	*Parent
 	Flags         *flag.FlagSet
-	verbose       bool
 	SubCommands   map[string]func() Cmd
 	CommandAction func(c *ParentChild) error
 }
@@ -30,20 +29,26 @@ type UsageDataParentChild struct {
 }
 
 func (c *ParentChild) Usage() {
-	err := executeUsage(os.Stderr, "child_usage.txt", UsageDataParentChild{c, false})
+	err := executeUsage(c.outputStderr(), "child_usage.txt", UsageDataParentChild{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
+
+func (c *ParentChild) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *ParentChild) commandPath() string { return "issue50 parent child" }
 
 func (c *ParentChild) UsageRecursive() {
-	err := executeUsage(os.Stderr, "child_usage.txt", UsageDataParentChild{c, true})
+	err := executeUsage(c.outputStderr(), "child_usage.txt", UsageDataParentChild{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
-func (c *ParentChild) Execute(args []string) error {
+func (c *ParentChild) Execute(args []string) (err error) {
 	var remainingArgs []string
 	dashDashSeen := false
 	for i := 0; i < len(args); i++ {
@@ -70,19 +75,8 @@ func (c *ParentChild) Execute(args []string) error {
 			_ = value
 			_ = hasValue
 			switch name {
-
-			case "verbose":
-				if hasValue {
-					b, err := strconv.ParseBool(value)
-					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
-					}
-					c.verbose = b
-				} else {
-					c.verbose = true
-				}
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -94,18 +88,26 @@ func (c *ParentChild) Execute(args []string) error {
 					return nil
 				}
 				found := false
-
-				if char == "v" {
-					found = true
-					c.verbose = true
-				}
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {
 			remainingArgs = append(remainingArgs, args[i:]...)
 			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
 		}
 	}
 
@@ -115,9 +117,14 @@ func (c *ParentChild) Execute(args []string) error {
 		}
 	}
 
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
-			return fmt.Errorf("child failed: %w", err)
+			return err
 		}
 	} else {
 		c.Usage()
@@ -133,25 +140,27 @@ func (c *Parent) NewParentChild() *ParentChild {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
-
-	set.BoolVar(&v.verbose, "verbose", false, "Verbosity level")
-	set.BoolVar(&v.verbose, "v", false, "Verbosity level")
+	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
 	v.CommandAction = func(c *ParentChild) error {
 
 		err := issue50.Child(c.verbose)
 		if err != nil {
+			var exitCode *cmd.ErrExitCode
+			if errors.As(err, &exitCode) {
+				return err
+			}
 			if errors.Is(err, cmd.ErrPrintHelp) {
 				c.Usage()
 				return nil
 			}
 			if errors.Is(err, cmd.ErrHelp) {
-				fmt.Fprintf(os.Stderr, "Use '%s help' for more information.\n", os.Args[0])
+				fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
 				return nil
 			}
-			if e, ok := err.(*cmd.ErrExitCode); ok {
-				return e
+			if errors.Is(err, cmd.ErrUsage) {
+				return err
 			}
 			return fmt.Errorf("child failed: %w", err)
 		}

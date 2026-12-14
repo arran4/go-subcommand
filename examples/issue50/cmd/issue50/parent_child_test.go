@@ -23,7 +23,6 @@ func TestParentChild_Execute(t *testing.T) {
 	}
 
 	args := []string{}
-	args = append(args, "--verbose")
 
 	err := cmd.Execute(args)
 	if err != nil {
@@ -34,9 +33,6 @@ func TestParentChild_Execute(t *testing.T) {
 		t.Error("CommandAction was not called")
 	}
 
-	if cmd.verbose != true {
-		t.Errorf("Expected verbose to be true, got '%v'", cmd.verbose)
-	}
 }
 
 func TestParentChild_ExecuteHelpAndUnknownFlags(t *testing.T) {

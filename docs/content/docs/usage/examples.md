@@ -5,19 +5,19 @@ weight: 4
 
 # Examples
 
-Each directory under [examples/](https://github.com/arran4/go-subcommand/tree/main/examples) is a standalone Go module. The linked sources are authoritative. Generate the structural example before running it. Run these commands from the corresponding example directory. File examples need an input file; issue185 and issue455 are historical source reproductions rather than claims of new test execution.
+Each directory under [examples/](https://github.com/arran4/go-subcommand/tree/main/examples) is a standalone Go module. Run the commands from the corresponding example directory. For the file examples, first create an input with `printf 'hello\n' > input.txt`. The structural example generates its output locally. The mixed example includes its generated source for inspection.
 
 | Example | Demonstrates | Invocation |
 | --- | --- | --- |
-| [structural](https://github.com/arran4/go-subcommand/tree/main/examples/structural) | Standalone executable and embedded partial receiver (**Since version:** unreleased) | `go generate . && go run ./cmd/application shell` |
-| [mixed](https://github.com/arran4/go-subcommand/tree/main/examples/mixed) | [Mixed typed flags, positionals and unmatched arguments](../mixed-arguments/) (**Since version:** unreleased) | `go run ./cmd/mixed run input.txt a` |
+| [structural](https://github.com/arran4/go-subcommand/tree/main/examples/structural) | Standalone executable and embedded partial receiver (**Since version:** v0.0.35) | `go generate . && go run ./cmd/application shell` |
+| [mixed](https://github.com/arran4/go-subcommand/tree/main/examples/mixed) | [Mixed typed flags, positionals and unmatched arguments](../mixed-arguments/) (**Since version:** v0.0.36) | `go run ./cmd/mixed run input.txt a` |
 | [basic1](https://github.com/arran4/go-subcommand/tree/main/examples/basic1) | Minimal action | `go run ./cmd/basic1 example1` |
 | [complex](https://github.com/arran4/go-subcommand/tree/main/examples/complex) | Flags, defaults, nesting and duration | `go run ./cmd/complex toplevel -n test` |
 | [returns](https://github.com/arran4/go-subcommand/tree/main/examples/returns) | Returning errors | `go run ./cmd/returns simple` |
 | [defaultexpr](https://github.com/arran4/go-subcommand/tree/main/examples/defaultexpr) | Go expressions for defaults | `go run ./cmd/app` |
 | [io_types](https://github.com/arran4/go-subcommand/tree/main/examples/io_types) | File arguments and borrowed streams | `go run ./cmd/io_types copy-file input.txt -` |
 | [issue50](https://github.com/arran4/go-subcommand/tree/main/examples/issue50) | Explicit parent inheritance | `go run ./cmd/issue50 parent` |
-| [go-flag-test](https://github.com/arran4/go-subcommand/tree/main/examples/go-flag-test) | Go-flag root, GNU child | `go run ./cmd/app -name value` |
+| [go-flag-test](https://github.com/arran4/go-subcommand/tree/main/examples/go-flag-test) | Registered module tool, Go-flag root, GNU child | `go generate . && go run ./cmd/app -name value` |
 | [gnu-root-goflag-child](https://github.com/arran4/go-subcommand/tree/main/examples/gnu-root-goflag-child) | Mixed dialects and inherited flags | `go run ./cmd/app child -go-flag value -b childpos` |
 | [issue185](https://github.com/arran4/go-subcommand/tree/main/examples/issue185) | I/O flags and positional readers/writers | `go run ./cmd/app mycmd2 - -` |
 | [issue455](https://github.com/arran4/go-subcommand/tree/main/examples/issue455) | Repeated I/O reader source example | `go run ./cmd/app --in input.txt` |
@@ -25,14 +25,18 @@ Each directory under [examples/](https://github.com/arran4/go-subcommand/tree/ma
 ```sh
 git clone https://github.com/arran4/go-subcommand.git
 cd go-subcommand/examples/complex
+go generate .
 go run ./cmd/complex toplevel -n test
 go test ./...
 ```
 
+The invocation prints `TopLevel command executed with name: test`.
+
 For a clean project, use the [quickstart](../getting-started/). Each full source file below belongs in a separate empty module. Generate using:
 
 ```sh
-go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.34 generate --emit-go-generate=false
+go get -tool github.com/arran4/go-subcommand/cmd/gosubc@v0.0.36
+go tool gosubc generate --emit-go-generate=false
 ```
 
 ## Error returns

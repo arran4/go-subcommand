@@ -11,9 +11,9 @@ This skill teaches AI agents how to correctly use the `gosubc` CLI tool.
 ### 1. Generating Code
 The most common operation is generating the subcommand code:
 ```bash
-gosubc generate
+go tool gosubc generate
 ```
-Agents should typically run this in the root of the Go module (where `go.mod` is located) or pass `--dir` to specify the directory. If a `generate.go` file exists with `//go:generate gosubc generate`, simply running `go generate` is preferred.
+Use this invocation when the project already registers gosubc as a Go module tool. If the project has a `go:generate` directive, run `go generate .` from the package that owns it. Preserve its existing options and paths. For generation from elsewhere, `--dir` selects the Go module and `--path` is relative to that module.
 
 ### 2. Validating Code
 Before submitting code, agents should validate the subcommand definitions to ensure comments are parsed correctly without errors:
@@ -38,7 +38,7 @@ Use this to fix comment alignment and formatting issues.
 
 ## Traps and Common Mistakes for Agents
 
-1. **gosubc is not a dependency:** NEVER add `github.com/arran4/go-subcommand` as a dependency in `go.mod` for applications using `gosubc` to build their CLI. `gosubc` is a build-time tool. The generated code is self-contained.
+1. **Keep tooling isolated where required:** The generated application needs only the Go standard library. Registering gosubc with `go get -tool` can raise a module's Go requirement and change dependency selection. For an application with an older Go floor, use a separate tooling module, a versioned `go run`, or a pinned executable. Preserve the project's existing tool pin.
 2. **Comment placement:** The `// FuncName is a subcommand ...` directive must be immediately preceding the function, without blank lines, or the function will not be parsed.
 3. **Running the generator:** `gosubc` must be executed to regenerate files whenever comments defining commands or parameters are modified.
 4. **Bootstrapping / Self-hosting:** When modifying `gosubc` itself, you must run `go run ./cmd/gosubc generate` to regenerate its own CLI files.

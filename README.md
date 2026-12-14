@@ -1,6 +1,6 @@
 # Go Subcommand
 
-**Go Subcommand** (`gosubc`) is a command-line code generation tool that creates subcommand code for command-line interfaces (CLIs) in Go from source code comments. **It is designed to be installed and run as a standalone executable during your build process (e.g., via `go generate`), not imported as a library dependency in your Go code.**
+**Go Subcommand** (`gosubc`) generates Go command-line interfaces from source comments. The generated CLI uses the Go standard library.
 
 By leveraging specially formatted code comments, it automatically generates a dependency-less subcommand system, allowing you to focus on your application's core logic instead of boilerplate code.
 
@@ -17,11 +17,19 @@ By leveraging specially formatted code comments, it automatically generates a de
 
 ## Installation
 
-To install `gosubc`, use `go install`:
+In a module that can use Go 1.26 or newer, register gosubc as a module tool.
 
-```bash
-go install github.com/arran4/go-subcommand/cmd/gosubc@latest
+```sh
+go get -tool github.com/arran4/go-subcommand/cmd/gosubc@latest
 ```
+
+That command selects and records a concrete version in `go.mod`. To register or select a specific version, use a release tag.
+
+```sh
+go get -tool github.com/arran4/go-subcommand/cmd/gosubc@v0.0.36
+```
+
+Tool directives were introduced in Go 1.24. Building gosubc currently needs Go 1.26.0 or newer. If your application needs to stay on Go 1.22 or you want an independent tool module, see the [installation alternatives](https://arran4.github.io/go-subcommand/docs/introduction/installation/) and [compiler compatibility guide](https://arran4.github.io/go-subcommand/docs/reference/compatibility/).
 
 ## Getting Started
 
@@ -33,7 +41,7 @@ Create a module:
 mkdir my-app
 cd my-app
 go mod init example.com/my-app
-go mod edit -go=1.22
+go get -tool github.com/arran4/go-subcommand/cmd/gosubc@v0.0.36
 cat > hello.go <<'GO'
 package myapp
 
@@ -46,10 +54,10 @@ func Hello() {
 GO
 ```
 
-Generate and run with a published tool version:
+Generate and run with the registered tool. The released v0.0.36 generator accepts `--emit-go-generate=false` to omit a directive in the generated executable.
 
 ```sh
-go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.34 generate --emit-go-generate=false
+go tool gosubc generate --emit-go-generate=false
 go run ./cmd/my-app hello
 ```
 
@@ -59,15 +67,17 @@ Output:
 Hello, World!
 ```
 
-For reproducible regeneration, save this complete file as `generate.go` alongside the action:
+Save this project-owned file as `generate.go` alongside the action.
 
 ```go
 package myapp
 
-//go:generate go run github.com/arran4/go-subcommand/cmd/gosubc@v0.0.34 generate --emit-go-generate=false
+//go:generate go tool gosubc generate --emit-go-generate=false
 ```
 
-Run `go generate ./...` after changing action declarations. See the [compatibility guide](https://arran4.github.io/go-subcommand/docs/reference/compatibility/) for Go versions and the [documentation](https://arran4.github.io/go-subcommand/) for more examples.
+Run `go generate .` from the package that contains the directive. Keep any options you use, such as `--config gosubc.mdc` or `--man-dir man`, in your project-owned command. See the [regeneration guide](https://arran4.github.io/go-subcommand/docs/usage/getting-started/#repeat-generation) for directives in other directories.
+
+**Since version:** unreleased. Ordinary generation omits the generated nested directive, so a compatible registered module can use `//go:generate go tool gosubc generate`. Regenerating an owned executable replaces its previous generated directive. Existing explicit `--emit-go-generate=false` remains valid. Explicit `true` still emits the legacy directive for projects that depend on it.
 
 ## Comment Syntax Guide
 
@@ -259,7 +269,7 @@ Inside a `Flags:` block or inline/preceding comments, you can use the following 
 
 Multiple parenthesized attributes can be combined with semicolons, for example `(required; parser: ParseThing)`.
 
-**Since version:** Unreleased for the parameter comment association fix.
+**Since version:** v0.0.36 for the parameter comment association fix.
 
 A trailing annotation applies to its Go parameter declaration. Use a standalone
 comment immediately above a declaration to annotate it from the preceding line.
@@ -514,7 +524,7 @@ The following Go types are supported for function parameters:
 *   Slices such as `[]string`: support repeatable flags.
 *   `error`: (Return value only) Your function can return an `error`, which will be propagated to the CLI exit code.
 
-**Since version:** unreleased. Annotated CLI actions must return no
+**Since version:** v0.0.35. Annotated CLI actions must return no
 result or a single `error`, including a named error result. Non-error and multiple
 results are rejected in ordinary and separated generation. Providers and other
 supporting functions retain their existing result contracts. See the
@@ -591,7 +601,7 @@ To enforce that a specific flag must be provided at runtime, mark the parameter 
 
 #### Mixed typed arguments
 
-**Since version:** Unreleased.
+**Since version:** v0.0.36.
 
 A final Go `opts ...any` parameter receives positional strings and values from
 `Flags:` declarations such as `tag: (as: Tag) -t --tag Tag value`. Use a defined
@@ -838,7 +848,7 @@ Generates the Go code for your CLI.
 *   `--dir <path>`: Root directory containing `go.mod`. Defaults to current directory.
 *   `--man-dir <path>`: Directory to write man pages to.
 *   `--replace-template <alias>=<file>|<dir>|<txtar>`: Overlays custom templates onto built-in generation templates.
-*   `--emit-go-generate=false`: Do not add a nested `//go:generate` directive to the generated executable. The default is `true` for compatibility; use this when the project owns one canonical, pinned generation command.
+*   `--emit-go-generate`: Opt in to the legacy nested directive. The default is `false` on current main (unreleased) and was `true` through v0.0.36. Use a project-owned file to pin and preserve the regeneration command.
 *   `--regenerate-command <command>`: Record the project's pinned canonical regeneration command in generated `cmd/AGENTS.md`.
 *   `--config <path>`: Read an optional version-one project configuration (`.mdconf`, `.mdc`, or `.json`). Explicit command-line flags override configuration values, and configuration values override built-in defaults. Unknown keys and unsupported versions fail before generation.
 
@@ -1072,7 +1082,7 @@ before `--clean` removes owned old output, so invalid metadata preserves it.
 
 ### Reusable structural dispatcher
 
-**Since version:** unreleased. The published v0.0.34 generator does not include this mode.
+**Since version:** v0.0.35.
 
 Ordinary generation keeps `package main`, its existing layout and direct calls
 into annotated functions. Enable separated generation to keep that executable
@@ -1130,7 +1140,7 @@ results in both modes. Write output in the action body; return a typed
 Providers, `Requires` functions, initializers, custom parsers and ordinary
 application functions retain their existing result contracts. See the
 [action result guide](https://arran4.github.io/go-subcommand/docs/usage/defining-commands/#action-results)
-and [unreleased release notes](CHANGELOG.md).
+and [v0.0.35 release notes](https://github.com/arran4/go-subcommand/releases/tag/v0.0.35).
 
 See the [complete integration guide](https://arran4.github.io/go-subcommand/docs/advanced/structural-dispatch/)
 and the [standalone example](examples/structural/) for annotated actions, partial

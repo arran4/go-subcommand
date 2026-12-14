@@ -7,14 +7,11 @@ This command demonstrates a top level command with a string argument.
 It prints the name provided.
 
 Subcommands:
-{{if .Recursive}}
-    toplevel nested                          A nested command
-{{else}}
-    nested     A nested command
-{{end}}
-    help         Print this help message
-    usage        Print this usage message
+{{ $maxSize := 6 }}{{ if .Recursive }}{{ $maxSize = 15 }}{{ end }}
+    {{ $label := "nested" }}{{ if .Recursive }}{{ $label = "toplevel nested" }}{{ end }}{{formatHelpRow $maxSize $label "A nested command"}}
+    {{formatHelpRow $maxSize "help" "Print this help message"}}
+    {{formatHelpRow $maxSize "usage" "Print this usage message"}}
 
 
 Flags:
-    --name, -n string   (default: "world")   The name to greet
+    {{formatFlagRow 19 20 "--name, -n string" "(default: \"world\")" "The name to greet"}}

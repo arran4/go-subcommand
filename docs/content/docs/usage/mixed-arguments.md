@@ -5,7 +5,7 @@ weight: 7
 
 # Mixed typed arguments
 
-**Since version:** Unreleased.
+**Since version:** v0.0.36.
 
 Use a final `opts ...any` parameter to receive named typed flags and positional
 strings in the order the user supplied them. Keep fixed flags, fixed `@N`
@@ -117,16 +117,16 @@ func Collect(input string, foreign []cmd.Unmatched) {
 }
 ```
 
-From the generator checkout, build `gosubc` with Go 1.26 or newer.
+In the new module, register gosubc with Go 1.26 or newer.
 
 ```sh
-go build -o /tmp/gosubc-mixed ./cmd/gosubc
+go get -tool github.com/arran4/go-subcommand/cmd/gosubc@v0.0.36
 ```
 
 From the new module, generate and run the CLI.
 
 ```sh
-/tmp/gosubc-mixed generate --cli-parser gnu --emit-go-generate=false
+go tool gosubc generate --cli-parser gnu --emit-go-generate=false
 go run ./cmd/mixed run input.txt a
 ```
 

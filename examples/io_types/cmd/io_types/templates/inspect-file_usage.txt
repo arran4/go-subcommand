@@ -3,9 +3,9 @@ Usage: io_types inspect-file <file>
 
 inspects an io.Reader
 
-Subcommands:
-    help         Print this help message
-    usage        Print this usage message
+
+Flags:
+    {{formatFlagRow 12 0 "-h, --help" "" "Print this help message"}}
 
 Positional Arguments:
-    <file>     The file to inspect
+    {{formatHelpRow 6 "<file>" "The file to inspect"}}

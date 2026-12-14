@@ -2,14 +2,11 @@
 Usage: issue50 parent [flags...] <subcommand>
 
 Subcommands:
-{{if .Recursive}}
-    parent child
-{{else}}
-    child
-{{end}}
-    help         Print this help message
-    usage        Print this usage message
+{{ $maxSize := 5 }}{{ if .Recursive }}{{ $maxSize = 12 }}{{ end }}
+    {{ $label := "child" }}{{ if .Recursive }}{{ $label = "parent child" }}{{ end }}{{formatHelpRow $maxSize $label ""}}
+    {{formatHelpRow $maxSize "help" "Print this help message"}}
+    {{formatHelpRow $maxSize "usage" "Print this usage message"}}
 
 
 Flags:
-    --verbose, -v    Verbosity level
+    {{formatFlagRow 15 0 "--verbose, -v" "" "Verbosity level"}}

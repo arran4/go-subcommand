@@ -5,7 +5,7 @@ weight: 11
 
 **Since version:** v0.0.32.
 
-`gosubc generate --config gosubc.mdc` reads optional generator settings.
+`go tool gosubc generate --config gosubc.mdc` reads optional generator settings.
 Both `.mdc` and `.mdconf` are supported extensions; neither filename is required.
 Generated applications do not read this file or depend on go-subcommand at runtime.
 
@@ -24,7 +24,7 @@ the top, without a `# Configuration` heading. Generator settings are `dir`,
 `man-dir`, `parser-name`, `cli-parser`, `paths`, `recursive`,
 `force`, `clean`, `replace-templates`, `project-provenance` (alias `project`),
 `timestamp`, `emit-go-generate`, `prov-version`, `prov-commit`, and `prov-date`.
-**Since version: unreleased**, `separate-dispatch` enables a reusable command
+**Since version:** v0.0.35. `separate-dispatch` enables a reusable command
 package alongside the executable; `dispatcher-package` selects its name
 (default `dispatch`). The Boolean controls the mode independently of the name.
 See [Structural dispatch](../structural-dispatch/) for a complete integration.

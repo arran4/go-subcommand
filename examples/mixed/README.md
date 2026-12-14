@@ -1,6 +1,6 @@
 # Mixed typed arguments
 
-**Since version:** Unreleased.
+**Since version:** v0.0.36.
 
 [`actions.go`](actions.go) defines two GNU-style commands. `Run` binds a fixed
 input positional and `--profile` alongside an ordered `...any` tail.
