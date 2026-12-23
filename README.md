@@ -302,7 +302,8 @@ For a named boolean flag using the `go-flag` backend, the opt-in
 `(legacy bool values)` annotation also accepts a separate recognized boolean
 literal, for example `app --enabled no`. The same-token spelling
 `--enabled=no` and bare `--enabled` also work. Accepted values are
-`true/t/1/yes/on` and `false/f/0/no/off`, case-insensitively. Other following
+`true/t/1/yes/on` and `false/f/0/no/off`, case-insensitively, with surrounding
+whitespace ignored. Other following
 words (including command names, aliases and `--`) are not consumed.
 Declare it on `bool`, `*bool`, `[]bool` or `[]*bool`; it cannot be combined
 with a custom parser or another parser backend. Ordinary Go-flag behavior is

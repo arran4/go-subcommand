@@ -1687,6 +1687,8 @@ func Mixed(authors []bool, local []bool, words ...any) { fmt.Printf("mixed=%v,%v
 	}{
 		{[]string{"--gentoo-authors", "off", "-generated-ebuild-gentoo-authors", "YES", "generate", "workflows", "--gentoo-authors", "NO", "-generated-ebuild-gentoo-authors=on", "--scalar", "Off", "--pointer", "t", "--pointers", "0", "--pointers=1"}, "global=[false true] local=[false true] scalar=false pointer=true pointers=[false true] ordinary=false words=[]\n"},
 		{[]string{"--gentoo-authors", "false"}, "false command\n"},
+		{[]string{"--gentoo-authors", " false ", "generate", "workflows", "--gentoo-authors", " YES ", "--pointer= off "}, "global=[false] local=[true] scalar=false pointer=false pointers=[] ordinary=false words=[]\n"},
+		{[]string{"--gentoo-authors", " off ", "mixed", "--local", " YES "}, "mixed=[false],[true],[]\n"},
 		{[]string{"--gentoo-authors", "generate", "workflows", "--gentoo-authors", "not-a-boolean"}, "global=[true] local=[true] scalar=false pointer=nil pointers=[] ordinary=false words=[not-a-boolean]\n"},
 		{[]string{"generate", "workflows", "--gentoo-authors", "--", "false"}, "global=[] local=[true] scalar=false pointer=nil pointers=[] ordinary=false words=[false]\n"},
 		{[]string{"generate", "workflows", "--ordinary", "false"}, "global=[] local=[] scalar=false pointer=nil pointers=[] ordinary=true words=[false]\n"},

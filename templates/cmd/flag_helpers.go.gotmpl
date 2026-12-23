@@ -76,7 +76,7 @@ func parseGoFlags(fs *flag.FlagSet, args []string, path string{{if .LegacyBoolea
 
 {{- if .LegacyBooleanTree }}
 func legacyBooleanLiteral(s string) (string, bool) {
-	switch strings.ToLower(s) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "true", "t", "1", "yes", "on":
 		return "true", true
 	case "false", "f", "0", "no", "off":

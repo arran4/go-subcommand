@@ -146,7 +146,7 @@ func Run(enabled *bool) {
 `app run --enabled no` prints `false`; `app run -enabled=ON` prints
 `true`; a missing flag leaves `enabled` nil. Bare flags set true.
 The recognized values are true, t, 1, yes, on, false, f, 0, no and off,
-case-insensitively. A following recognized command name or alias takes
+case-insensitively, ignoring surrounding whitespace. A following recognized command name or alias takes
 precedence, while any unrecognized word and `--` retain their usual routing
 or positional meaning. Use `=` if the literal also names a command.
 Repeated bool slices retain occurrences in order.
