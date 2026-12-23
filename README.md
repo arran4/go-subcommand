@@ -298,6 +298,16 @@ boolean-looking value. Richer consumer-owned types (such as `sql.NullString`)
 can be constructed by using a `generator:` provider depending on the parsed
 optional flag parameter.
 
+For a named boolean flag using the `go-flag` backend, the opt-in
+`(legacy bool values)` annotation also accepts a separate recognized boolean
+literal, for example `app --enabled no`. The same-token spelling
+`--enabled=no` and bare `--enabled` also work. Accepted values are
+`true/t/1/yes/on` and `false/f/0/no/off`, case-insensitively. Other following
+words (including command names, aliases and `--`) are not consumed.
+Declare it on `bool`, `*bool`, `[]bool` or `[]*bool`; it cannot be combined
+with a custom parser or another parser backend. Ordinary Go-flag behavior is
+unchanged without the annotation. **Since version:** unreleased.
+
 `(optional value)` applies only to **named flags**, not positional arguments:
 an `@1` positional can instead be made omittable with `(optional)` or `(default: ".")`, and a
 variadic `...` tail can accept zero or more values. These are distinct from a

@@ -123,3 +123,34 @@ Common types include strings, booleans, integers, floats, durations, pointers, r
 A final `...any` tail can also bind [mixed typed arguments](../mixed-arguments/).
 
 See [feature versions](../feature-versions/) and the [full syntax reference](https://github.com/arran4/go-subcommand/blob/main/README.md#comment-syntax-guide).
+
+
+### Legacy boolean values (Go flag backend)
+
+**Since version:** unreleased.
+
+For an application migrating from a parser that accepts a boolean value as the
+next word, add `(legacy bool values)` to the corresponding named flag:
+
+```go
+// Run is a subcommand `app run`.
+// CLI-Parser: go-flag
+// Flags:
+//
+//     enabled: (legacy bool values) --enabled Enable the operation
+func Run(enabled *bool) {
+    if enabled != nil { fmt.Println(*enabled) }
+}
+```
+
+`app run --enabled no` prints `false`; `app run -enabled=ON` prints
+`true`; a missing flag leaves `enabled` nil. Bare flags set true.
+The recognized values are true, t, 1, yes, on, false, f, 0, no and off,
+case-insensitively. A following recognized command name or alias takes
+precedence, while any unrecognized word and `--` retain their usual routing
+or positional meaning. Use `=` if the literal also names a command.
+Repeated bool slices retain occurrences in order.
+
+This annotation is only for named built-in bool, *bool, []bool and []*bool
+flags with the Go flag backend; it is not a replacement for custom conversion
+or the existing optional-value syntax. All unannotated flags remain unchanged.
