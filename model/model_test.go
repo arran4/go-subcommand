@@ -175,6 +175,35 @@ func TestOrderedGeneratorsExcludeFlagPresence(t *testing.T) {
 	}
 }
 
+func TestPointerFlagUsage(t *testing.T) {
+	tests := []struct {
+		name      string
+		parameter FunctionParameter
+		flag      string
+		def       string
+	}{
+		{"unset", FunctionParameter{Name: "comment", Type: "*string", FlagAliases: []string{"comment", "c"}, Default: "nil", HasDefaultValue: true}, "--comment, -c string", ""},
+		{"empty", FunctionParameter{Name: "label", Type: "*string", HasDefaultValue: true}, "--label string", `(default: "")`},
+		{"explicit default", FunctionParameter{Name: "label", Type: "*string", HasDefaultValue: true, Default: "light"}, "--label string", "(default: light)"},
+		{"optional nil string", FunctionParameter{Name: "label", Type: "*string", OptionalValue: true, HasDefaultValue: true, Default: "nil"}, "--label [=string]", "(default: nil)"},
+		{"required", FunctionParameter{Name: "count", Type: "*int", Required: true}, "--count int", "(required)"},
+		{"boolean", FunctionParameter{Name: "maybe", Type: "*bool"}, "--maybe", ""},
+		{"double pointer optional", FunctionParameter{Name: "tri", Type: "**string", OptionalValue: true}, "--tri [=string]", ""},
+		{"slice pointer optional", FunctionParameter{Name: "items", Type: "[]*string", OptionalValue: true}, "--items [=[]string]", ""},
+		{"scalar default nil string", FunctionParameter{Name: "label", Type: "string", Default: "nil", HasDefaultValue: true}, "--label string", `(default: "nil")`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := tt.parameter.FlagString(); got != tt.flag {
+				t.Errorf("FlagString() = %q, want %q", got, tt.flag)
+			}
+			if got := tt.parameter.UsageDefaultString(); got != tt.def {
+				t.Errorf("UsageDefaultString() = %q, want %q", got, tt.def)
+			}
+		})
+	}
+}
+
 func TestFunctionParameterUsageStreamHelp(t *testing.T) {
 	tests := []struct {
 		name        string

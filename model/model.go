@@ -1188,11 +1188,18 @@ func (p *FunctionParameter) FlagString() string {
 	}
 	flags := strings.Join(parts, ", ")
 
+	flagType := p.Type
+	if p.HasPointer() {
+		flagType = p.BaseType()
+		if p.IsSlice() {
+			flagType = "[]" + flagType
+		}
+	}
 	typeStr := ""
 	if p.OptionalValue {
-		typeStr = " [=" + p.Type + "]"
-	} else if p.Type != "bool" {
-		typeStr = " " + p.Type
+		typeStr = " [=" + flagType + "]"
+	} else if flagType != "bool" {
+		typeStr = " " + flagType
 	}
 	return flags + typeStr
 }
@@ -1247,6 +1254,11 @@ func (p *FunctionParameter) DefaultString() string {
 // parameters use '-' as a stream selector, so their help must describe the
 // stream rather than leave users to infer that '-' is not a literal filename.
 func (p *FunctionParameter) UsageDefaultString() string {
+	// An unset pointer flag has no command-line default. Optional-value
+	// flags can instead use a literal value when supplied without '=value'.
+	if !p.Required && p.HasPointer() && !p.OptionalValue && p.Default == "nil" {
+		return ""
+	}
 	if p.HasDefaultValue && p.Default == "-" {
 		if p.IsReader() {
 			return "(default: stdin via '-')"
