@@ -14,7 +14,8 @@ type mixedKey struct{ scope, name string }
 type mixedFlag struct {
 	key mixedKey
 	short, long, plusShort, plusLong []string
-	boolean, optional, plusBare, plusValue, required, hasStagedDefault bool
+	boolean, optional, plusBare, plusValue, required, hasStagedDefault bool{{if .LegacyBooleanTree}}
+	legacyBoolean bool{{end}}
 }
 
 type mixedScope struct {
@@ -49,7 +50,7 @@ var mixedScopes = map[string]mixedScope{
 				{{- if .Long }} long: []string{ {{range .Long}}{{goString .}}, {{end}} },{{end}}
 				{{- if .PlusShort }} plusShort: []string{ {{range .PlusShort}}{{goString .}}, {{end}} },{{end}}
 				{{- if .PlusLong }} plusLong: []string{ {{range .PlusLong}}{{goString .}}, {{end}} },{{end}}
-				boolean: {{.Param.IsBool}}, optional: {{.Param.OptionalValue}}, plusBare: {{.Param.SupportsBarePlus}}, plusValue: {{.Param.SupportsValuePlus}}, required: {{.Param.Required}}, hasStagedDefault: {{and .Param.HasDefaultValue (or .Param.IsReader .Param.IsWriter (and .Param.UsesMixedBinding (not .Param.MixedFlag)))}}},
+				{{if .Param.LegacyBoolValues}}legacyBoolean: true, {{end}}boolean: {{.Param.IsBool}}, optional: {{.Param.OptionalValue}}, plusBare: {{.Param.SupportsBarePlus}}, plusValue: {{.Param.SupportsValuePlus}}, required: {{.Param.Required}}, hasStagedDefault: {{and .Param.HasDefaultValue (or .Param.IsReader .Param.IsWriter (and .Param.UsesMixedBinding (not .Param.MixedFlag)))}}},
 			{{- end }}
 		},
 		{{- end }}
@@ -271,6 +272,18 @@ func planMixed(start string, args []string) *mixedPlan {
 		}
 		for _, value := range token.Values {
 			flag := lexer.options[value.Option.Key]
+			{{- if .LegacyBooleanTree }}
+			if scope.backend == "go-flag" && flag.legacyBoolean {
+				if value.Assigned {
+					if normalized, ok := legacyBooleanLiteral(value.Value); ok { value.Value = normalized }
+				} else if i+1 < len(args) && scope.children[args[i+1]] == "" {
+					if normalized, ok := legacyBooleanLiteral(args[i+1]); ok {
+						i++
+						value.Value, value.Assigned = normalized, true
+					}
+				}
+			}
+			{{- end }}
 			var alternatives []mixedFlag
 			if flag.key.scope != p.target {
 				prefix := "-"

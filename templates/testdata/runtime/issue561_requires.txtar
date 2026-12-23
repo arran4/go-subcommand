@@ -814,6 +814,9 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
 			return err
@@ -965,6 +968,9 @@ func (c *Api) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	c.Usage()
@@ -1199,6 +1205,9 @@ func (c *ApiHealth) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
@@ -1406,6 +1415,9 @@ func (c *ApiProfile) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	{
 		v, err := c.CurrentUser()
@@ -1607,6 +1619,9 @@ func (c *ApiUsers) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	c.Usage()
@@ -1845,6 +1860,9 @@ func (c *ApiUsersList) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	{
 		dep0, depErr0 := c.CurrentUser()
@@ -2068,6 +2086,9 @@ func (c *ApiUsersDelete) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	{
@@ -2325,6 +2346,9 @@ func (c *Admin) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	c.Usage()
 	if len(remainingArgs) > 0 {
@@ -2553,6 +2577,9 @@ func (c *AdminPing) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	{
 		dep0, depErr0 := c.CurrentUser()
@@ -2774,6 +2801,9 @@ func (c *AdminInspect) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	{
 		dep0, depErr0 := c.CurrentUser()
@@ -2994,6 +3024,9 @@ func (c *Jobs) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	c.Usage()
@@ -3327,6 +3360,9 @@ func (c *JobsRun) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	c.client = c.Client
 	c.meta = func() *jobs.Meta {
@@ -3580,6 +3616,9 @@ func (c *JobsCustom) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	{
 		v, err := c.Store()
@@ -3783,6 +3822,9 @@ func (c *Db) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	c.Usage()
@@ -4060,6 +4102,9 @@ func (c *DbQuery) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	{
 		v, err := c.ReplicaDB()
@@ -4268,6 +4313,9 @@ func (c *Stores) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	c.Usage()
@@ -4546,6 +4594,9 @@ func (c *StoresSync) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	{
 		v, err := c.Open()
@@ -4790,6 +4841,9 @@ func (c *Compat) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	{

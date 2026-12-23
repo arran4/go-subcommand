@@ -740,6 +740,9 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
 								fp.PlusValue = c.PlusValue
 							}
+							if c.LegacyBoolValues {
+								fp.LegacyBoolValues = true
+							}
 							if c.OptionalValue {
 								fp.OptionalValue = true
 							}
@@ -798,6 +801,9 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
 								fp.PlusValue = c.PlusValue
 							}
+							if c.LegacyBoolValues {
+								fp.LegacyBoolValues = true
+							}
 							if c.OptionalValue {
 								fp.OptionalValue = true
 							}
@@ -855,6 +861,9 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							}
 							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
 								fp.PlusValue = c.PlusValue
+							}
+							if c.LegacyBoolValues {
+								fp.LegacyBoolValues = true
 							}
 							if c.OptionalValue {
 								fp.OptionalValue = true
@@ -925,7 +934,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 
 						fp.HasExplicitCLISpec = len(fp.FlagAliases) > 0 || len(fp.ShortAliases) > 0 || len(fp.LongAliases) > 0 ||
 							fp.IsPositional || fp.IsVarArg || fp.HasDefaultValue || fp.Required || fp.Optional ||
-							fp.OptionalValue || fp.IsUnmatchedArgv || fp.IsFlagPresence() ||
+							fp.OptionalValue || fp.LegacyBoolValues || fp.IsUnmatchedArgv || fp.IsFlagPresence() ||
 							fp.Parser.Type != "" || fp.PlusBare.Mode != "" || fp.PlusBare.Func != nil ||
 							fp.PlusValue.Mode != "" || fp.PlusValue.Func != nil ||
 							fp.Generator.Type == model.SourceTypeConstructor
@@ -1155,6 +1164,7 @@ type ParsedParam struct {
 	Required           bool
 	Optional           bool
 	OptionalValue      bool
+	LegacyBoolValues   bool `json:",omitempty"`
 	UnmatchedArgv      bool
 	PlusBare           model.PlusOperationConfig
 	PlusValue          model.PlusOperationConfig
@@ -1423,7 +1433,7 @@ func isLikelyAttribute(attrStr string) bool {
 		}
 	}
 
-	knownSingles := []string{"required", AttributeOptional, "inherited", "from parent", "root context", "constructor", "flag presence", AttributeOptionalValue, AttributeUnmatched, "unmatched argv", "unmatched-argv"}
+	knownSingles := []string{"required", AttributeOptional, "inherited", "from parent", "root context", "constructor", "flag presence", AttributeOptionalValue, AttributeLegacyBoolValues, AttributeUnmatched, "unmatched argv", "unmatched-argv"}
 	parts := splitSafe(lower, ';')
 	useComma := false
 	for _, part := range parts {
@@ -1788,6 +1798,8 @@ func parseAttributes(attrs string, p *ParsedParam) {
 			p.Required = true
 		case AttributeOptional:
 			p.Optional = true
+		case AttributeLegacyBoolValues:
+			p.LegacyBoolValues = true
 		case AttributeOptionalValue:
 			p.OptionalValue = true
 		case AttributeUnmatched, "unmatched argv", "unmatched-argv":

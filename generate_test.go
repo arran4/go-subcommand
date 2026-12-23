@@ -1612,8 +1612,94 @@ func TestGenerate_GoFlagRuntimeFeatures(t *testing.T) {
 		t.Errorf("Expected written_data to outputFile, got data=%s, err=%v", string(data), err)
 	}
 
-	runTest("action error propagation", []string{"-req", "provided", "-fail-action", "true"}, true, "", "action sentinel error")
+	runTest("action error propagation", []string{"-req", "provided", "-fail-action=true"}, true, "", "action sentinel error")
 	runTest("mixed boundary", []string{"-req", "parent", "child", "--slc=c"}, false, "child_req=parent\nchild_slc=[c]", "")
+}
+
+func TestLegacyBooleanValues(t *testing.T) {
+	const source = `package app
+import "fmt"
+
+// Root is a subcommand ` + "`app`" + `.
+// Flags:
+//
+//	authors: (legacy bool values) --gentoo-authors --generated-ebuild-gentoo-authors Authors
+func Root(authors []bool) { fmt.Printf("root=%v\n",authors) }
+
+// Workflows is a subcommand ` + "`app generate workflows`" + `.
+// Flags:
+//
+//	authors: (from parent)
+//	localAuthors: (legacy bool values) --gentoo-authors --generated-ebuild-gentoo-authors Local authors
+//	scalar: (legacy bool values) --scalar Scalar
+//	pointer: (legacy bool values) --pointer Pointer
+//	pointers: (legacy bool values) --pointers Pointers
+//	ordinary: --ordinary Ordinary value
+//	words: ... Words
+func Workflows(authors,localAuthors []bool, scalar bool, pointer *bool, pointers []*bool, ordinary bool, words ...string) {
+	p := "nil"
+	if pointer != nil { p = fmt.Sprint(*pointer) }
+	var ps []bool
+	for _,v:=range pointers {ps=append(ps,*v)}
+	fmt.Printf("global=%v local=%v scalar=%t pointer=%s pointers=%v ordinary=%t words=%v\n",authors,localAuthors,scalar,p,ps,ordinary,words)
+}
+
+// False is a subcommand ` + "`app false`" + `.
+func False() { fmt.Println("false command") }
+
+// Mixed is a subcommand ` + "`app mixed`" + `.
+// Flags:
+//
+//	authors: (from parent)
+//	local: (legacy bool values) --local Local value
+//	words: ... Words
+func Mixed(authors []bool, local []bool, words ...any) { fmt.Printf("mixed=%v,%v,%v\n",authors,local,words) }
+`
+	input := fstest.MapFS{
+		"go.mod": {Data: []byte("module example.com/legacybool\n\ngo 1.22\n")},
+		"app.go": {Data: []byte(source)},
+	}
+	invalidWriter := NewCollectingFileWriter()
+	if err := GenerateWithFS(input, invalidWriter, ".", "", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "", GenerateOptions{CLIParser: "gnu"}); err == nil || !strings.Contains(err.Error(), "(legacy bool values)") {
+		t.Fatalf("expected unsupported backend error, got %v", err)
+	}
+	writer := NewCollectingFileWriter()
+	if err := GenerateWithFS(input, writer, ".", "", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "", GenerateOptions{CLIParser: "go-flag"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, file := range input {
+		writeRuntimeFixture(t, filepath.Join(dir, name), string(file.Data))
+	}
+	for name, data := range writer.Files {
+		writeRuntimeFixture(t, filepath.Join(dir, name), string(data))
+	}
+	binary := filepath.Join(dir, "app")
+	build := exec.Command("go", "build", "-o", binary, "./cmd/app")
+	build.Dir = dir
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--gentoo-authors", "off", "-generated-ebuild-gentoo-authors", "YES", "generate", "workflows", "--gentoo-authors", "NO", "-generated-ebuild-gentoo-authors=on", "--scalar", "Off", "--pointer", "t", "--pointers", "0", "--pointers=1"}, "global=[false true] local=[false true] scalar=false pointer=true pointers=[false true] ordinary=false words=[]\n"},
+		{[]string{"--gentoo-authors", "false"}, "false command\n"},
+		{[]string{"--gentoo-authors", " false ", "generate", "workflows", "--gentoo-authors", " YES ", "--pointer= off "}, "global=[false] local=[true] scalar=false pointer=false pointers=[] ordinary=false words=[]\n"},
+		{[]string{"--gentoo-authors", " off ", "mixed", "--local", " YES "}, "mixed=[false],[true],[]\n"},
+		{[]string{"--gentoo-authors", "generate", "workflows", "--gentoo-authors", "not-a-boolean"}, "global=[true] local=[true] scalar=false pointer=nil pointers=[] ordinary=false words=[not-a-boolean]\n"},
+		{[]string{"generate", "workflows", "--gentoo-authors", "--", "false"}, "global=[] local=[true] scalar=false pointer=nil pointers=[] ordinary=false words=[false]\n"},
+		{[]string{"generate", "workflows", "--ordinary", "false"}, "global=[] local=[] scalar=false pointer=nil pointers=[] ordinary=true words=[false]\n"},
+		{[]string{"--gentoo-authors", "off", "mixed", "--local", "YES", "--local=false", "text"}, "mixed=[false],[true false],[text]\n"},
+	} {
+		command := exec.Command(binary, tc.args...)
+		out, err := command.CombinedOutput()
+		if err != nil || string(out) != tc.want {
+			t.Errorf("%v: output=%q err=%v, want %q", tc.args, out, err, tc.want)
+		}
+	}
 }
 
 //go:embed templates/testdata/runtime/issue403_presence.txtar
@@ -7299,7 +7385,6 @@ func TestStrictPositionals(t *testing.T) {
 import "fmt"
 
 // App is a command ` + "\x60app\x60" + `.
-// Strict positionals: true
 
 // Root is a subcommand ` + "\x60app\x60" + `.
 func Root() { fmt.Println("root") }
@@ -7327,10 +7412,19 @@ func Pair(first,second string) { fmt.Printf("pair=%q,%q\n",first,second) }
 func Tail(words ...string) { fmt.Printf("tail=%q\n",words) }
 
 // Legacy is a command ` + "\x60app legacy\x60" + `.
-// Strict positionals: false
+// Allow surplus positionals: true
 
 // Legacy is a subcommand ` + "\x60app legacy\x60" + `.
 func Legacy() { fmt.Println("legacy") }
+
+// LegacyChild is a subcommand ` + "\x60app legacy child\x60" + `.
+func LegacyChild() { fmt.Println("legacy child") }
+
+// Strict is a command ` + "\x60app legacy strict\x60" + `.
+// Allow surplus positionals: false
+
+// Strict is a subcommand ` + "\x60app legacy strict\x60" + `.
+func Strict() { fmt.Println("strict") }
 `
 	for _, backend := range []string{"gnu", "go-flag", "plus-minus"} {
 		t.Run(backend, func(t *testing.T) {
@@ -7388,7 +7482,9 @@ func TestStrictKind(t *testing.T) {
 				{[]string{"pair", "one", "two"}, "pair=\"one\",\"two\"\n", false},
 				{[]string{"pair", "one", "two", "three"}, "expected at most 2 positional", true},
 				{[]string{"tail", "one", "two", "three"}, "tail=[\"one\" \"two\" \"three\"]\n", false},
-				{[]string{"legacy", "ignored"}, "legacy\n", false},
+				{[]string{"legacy", "--", "ignored"}, "legacy\n", false},
+				{[]string{"legacy", "child", "ignored"}, "legacy child\n", false},
+				{[]string{"legacy", "strict", "ignored"}, "expected at most 0 positional", true},
 				{[]string{"generate", "workflows", "--help"}, "", false},
 			} {
 				var stdout, stderr bytes.Buffer

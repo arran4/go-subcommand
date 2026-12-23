@@ -298,6 +298,17 @@ boolean-looking value. Richer consumer-owned types (such as `sql.NullString`)
 can be constructed by using a `generator:` provider depending on the parsed
 optional flag parameter.
 
+For a named boolean flag using the `go-flag` backend, the opt-in
+`(legacy bool values)` annotation also accepts a separate recognized boolean
+literal, for example `app --enabled no`. The same-token spelling
+`--enabled=no` and bare `--enabled` also work. Accepted values are
+`true/t/1/yes/on` and `false/f/0/no/off`, case-insensitively, with surrounding
+whitespace ignored. Other following
+words (including command names, aliases and `--`) are not consumed.
+Declare it on `bool`, `*bool`, `[]bool` or `[]*bool`; it cannot be combined
+with a custom parser or another parser backend. Ordinary Go-flag behavior is
+unchanged without the annotation. **Since version:** unreleased.
+
 `(optional value)` applies only to **named flags**, not positional arguments:
 an `@1` positional can instead be made omittable with `(optional)` or `(default: ".")`, and a
 variadic `...` tail can accept zero or more values. These are distinct from a
@@ -541,17 +552,18 @@ func Greet(name string) {
 ```
 Usage: `app greet John`
 
-By default surplus positional arguments retain legacy behavior. To reject
-them before the action or its providers run, add functionless metadata:
+Surplus positional arguments are rejected before the action or its providers
+run. To keep legacy behavior for a command and its descendants, add
+functionless metadata:
 
 ```go
 // App is a command `app`.
-// Strict positionals: true
+// Allow surplus positionals: true
 ```
 
-This applies to the selected command and its descendants; a child metadata
-declaration can set `Strict positionals: false`. Required, optional, variadic
-and unmatched declarations remain supported. `app greet John extra` then
+The opt-out directive name is provisional. A child declaration can re-enable
+strict checks with `Allow surplus positionals: false`. Required, optional, variadic
+and unmatched declarations (including explicit variadic bounds) remain supported. Without an opt-out, `app greet John extra`
 reports invalid arguments rather than silently discarding `extra`.
 **Since version:** unreleased.
 

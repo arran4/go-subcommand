@@ -28,18 +28,19 @@ An optional [No command: error](../no-command-policy/) directive changes bare
 invocation to a typed usage error/status 1. It belongs only on a functionless
 application root and conflicts with root actions and default routes.
 
-**Strict positionals (unreleased).** Add `Strict positionals: true` to a
-functionless command declaration to reject surplus positional arguments before
-the selected action or its providers run. The policy is inherited by children
-unless their own declaration specifies `Strict positionals: false`; the
-default is false. Declared positional arguments, optional arguments, variadic
-tails and unmatched captures keep their existing meaning. `--` ends flag
+**Strict positionals (unreleased).** Surplus positional arguments are rejected
+before the selected action or its providers run by default. Add
+`Allow surplus positionals: true` to a functionless declaration to preserve legacy
+behavior for that command and its descendants. The opt-out directive name is
+provisional. Children may re-enable checks with `Allow surplus positionals: false`.
+Declared positional and optional arguments, variadic tails, and unmatched
+captures keep their existing meaning, including explicit variadic bounds.
+`--` ends flag
 parsing but does not allow surplus arguments. This policy applies to all three
 runtime parser backends.
 
 ```go
 // App is a command `app`.
-// Strict positionals: true
 
 // Greet is a subcommand `app greet`.
 // Flags:

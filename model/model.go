@@ -468,6 +468,8 @@ type FunctionParameter struct {
 	// It binds directly to native Go scalar types, pointers, and slices, preserving
 	// three-state semantics where the declared type can represent them.
 	OptionalValue bool
+	// LegacyBoolValues opts a named Go-flag bool into recognized adjacent literals.
+	LegacyBoolValues bool `json:",omitempty"`
 	// Generator specifies the source of the parameter value.
 	Generator GeneratorConfig
 	// Parser holds configuration for value parsing.
@@ -2945,6 +2947,17 @@ func (sc *SubCommand) MixedTree() bool {
 	return sc.MixedMode() || slices.ContainsFunc(sc.SubCommands, (*SubCommand).MixedTree)
 }
 
+func legacyBooleanFlags(params []*FunctionParameter) bool {
+	return slices.ContainsFunc(params, func(p *FunctionParameter) bool { return p.LegacyBoolValues && !p.Inherited })
+}
+func (cmd *Command) LegacyBooleanTree() bool {
+	return legacyBooleanFlags(cmd.Parameters) || slices.ContainsFunc(cmd.SubCommands, (*SubCommand).hasLegacyBooleanFlags)
+}
+func (sc *SubCommand) hasLegacyBooleanFlags() bool {
+	return legacyBooleanFlags(sc.Parameters) || slices.ContainsFunc(sc.SubCommands, (*SubCommand).hasLegacyBooleanFlags)
+}
+func (sc *SubCommand) LegacyBooleanTree() bool { return sc.Command.LegacyBooleanTree() }
+
 func (cmd *Command) MixedPath() string { return cmd.MainCmdName }
 
 func (sc *SubCommand) MixedPath() string { return sc.ProgName() }
@@ -2997,17 +3010,17 @@ func (p *FunctionParameter) MixedAggregateField() string { return MixedAggregate
 
 // StrictPositionalsEnabled reports the nearest explicitly selected policy.
 func (cmd *Command) StrictPositionalsEnabled() bool {
-	return cmd.Metadata != nil && cmd.Metadata.StrictPositionals != nil && *cmd.Metadata.StrictPositionals
+	return cmd.Metadata == nil || cmd.Metadata.AllowSurplusPositionals == nil || !*cmd.Metadata.AllowSurplusPositionals
 }
 
 func (sc *SubCommand) StrictPositionalsEnabled() bool {
-	if sc.Metadata != nil && sc.Metadata.StrictPositionals != nil {
-		return *sc.Metadata.StrictPositionals
+	if sc.Metadata != nil && sc.Metadata.AllowSurplusPositionals != nil {
+		return !*sc.Metadata.AllowSurplusPositionals
 	}
 	if sc.Parent != nil {
 		return sc.Parent.StrictPositionalsEnabled()
 	}
-	return sc.Command != nil && sc.Command.StrictPositionalsEnabled()
+	return sc.Command == nil || sc.Command.StrictPositionalsEnabled()
 }
 
 // PositionalCapacity reports the fixed number of accepted words, or -1 when
@@ -3018,18 +3031,8 @@ func positionalCapacity(params []*FunctionParameter) int {
 		if p.Inherited {
 			continue
 		}
-		if p.IsUnmatchedArgv || p.MixedTail {
+		if p.IsUnmatchedArgv || p.MixedTail || p.IsVarArg {
 			return -1
-		}
-		if p.IsVarArg {
-			if p.VarArgMax <= 0 {
-				return -1
-			}
-			start := capacity
-			if p.PositionalArgIndex > 0 {
-				start = p.PositionalArgIndex - 1
-			}
-			return start + p.VarArgMax
 		}
 		if p.IsPositional && p.PositionalArgIndex > capacity {
 			capacity = p.PositionalArgIndex

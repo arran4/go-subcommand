@@ -91,7 +91,7 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 	seen := make(map[string]bool)
 	var short string
 	var noCommand model.NoCommandPolicy
-	var strictPositionals *bool
+	var allowSurplusPositionals *bool
 	var initializers []*model.InitializerConfig
 	var sharedProviders []*model.SharedProviderConfig
 	var requirements []*model.RequirementConfig
@@ -195,7 +195,7 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 			sharedProviders = append(sharedProviders, sp)
 			continue
 		}
-		if hasColon && (canonical == "description" || canonical == "aliases" || canonical == "cli-parser" || canonical == "default route" || canonical == "no command" || canonical == "strict positionals") {
+		if hasColon && (canonical == "description" || canonical == "aliases" || canonical == "cli-parser" || canonical == "default route" || canonical == "no command" || canonical == "allow surplus positionals") {
 			if seen[canonical] {
 				return nil, declarationError(source, index, "duplicate metadata directive %q", key)
 			}
@@ -208,12 +208,12 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 				short = value
 				continue
 			}
-			if canonical == "strict positionals" {
+			if canonical == "allow surplus positionals" {
 				if value != "true" && value != "false" {
-					return nil, declarationError(source, index, "Strict positionals must be true or false")
+					return nil, declarationError(source, index, "Allow surplus positionals must be true or false")
 				}
 				v := value == "true"
-				strictPositionals = &v
+				allowSurplusPositionals = &v
 				continue
 			}
 			if canonical == "no command" {
@@ -248,19 +248,19 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 	}
 	route, _ := parseDefaultDirective(text)
 	return &model.CommandMetadata{
-		Path:              strings.Join(parts, " "),
-		Description:       description,
-		ExtendedHelp:      help,
-		Aliases:           aliases,
-		CLIParser:         parseCliParserDirective(text),
-		DefaultRoute:      route,
-		NoCommand:         noCommand,
-		StrictPositionals: strictPositionals,
-		Filename:          source.Filename,
-		Line:              source.Line,
-		Initializers:      initializers,
-		SharedProviders:   sharedProviders,
-		Requirements:      requirements,
+		Path:                    strings.Join(parts, " "),
+		Description:             description,
+		ExtendedHelp:            help,
+		Aliases:                 aliases,
+		CLIParser:               parseCliParserDirective(text),
+		DefaultRoute:            route,
+		NoCommand:               noCommand,
+		AllowSurplusPositionals: allowSurplusPositionals,
+		Filename:                source.Filename,
+		Line:                    source.Line,
+		Initializers:            initializers,
+		SharedProviders:         sharedProviders,
+		Requirements:            requirements,
 	}, nil
 }
 
