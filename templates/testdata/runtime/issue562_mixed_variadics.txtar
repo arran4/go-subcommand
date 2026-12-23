@@ -9392,8 +9392,8 @@ Scope collision test.
 .SH OPTIONS
 
 .TP
-.BR \-deploy-mode, \-mode, \-m
-(string) Deploy mode.
+.BR \-\-deploy\-mode, \-\-mode, \-m string
+Deploy mode.
 
 
 .SH SEE ALSO
@@ -9452,12 +9452,12 @@ Ordinary string tail.
 .SH OPTIONS
 
 .TP
-.BR \-tag
-(string) Tag.
+.BR \-\-tag string
+Tag.
 
 .TP
-.BR \-words
-(string) Words.
+.B [words...]
+Words.
 
 
 .SH SEE ALSO
