@@ -264,6 +264,7 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
 	{{- if .MixedMode }}
 	}
 	{{- end }}
+{{- template "strict_positionals" . }}
 {{- template "positional_args_parsing" .OrdinaryPositionalParams }}
 	{{- template "mixed_bind" . }}
  {{- if and .Separated .SubCommandFunctionName}}

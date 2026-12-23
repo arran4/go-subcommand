@@ -2994,3 +2994,49 @@ func (p *FunctionParameter) MixedProviderBinding(sig ResolvedParamSpec) (MixedPr
 func MixedAggregateField(name string) string { return "mixedValues_" + name }
 
 func (p *FunctionParameter) MixedAggregateField() string { return MixedAggregateField(p.Name) }
+
+// StrictPositionalsEnabled reports the nearest explicitly selected policy.
+func (cmd *Command) StrictPositionalsEnabled() bool {
+	return cmd.Metadata != nil && cmd.Metadata.StrictPositionals != nil && *cmd.Metadata.StrictPositionals
+}
+
+func (sc *SubCommand) StrictPositionalsEnabled() bool {
+	if sc.Metadata != nil && sc.Metadata.StrictPositionals != nil {
+		return *sc.Metadata.StrictPositionals
+	}
+	if sc.Parent != nil {
+		return sc.Parent.StrictPositionalsEnabled()
+	}
+	return sc.Command != nil && sc.Command.StrictPositionalsEnabled()
+}
+
+// PositionalCapacity reports the fixed number of accepted words, or -1 when
+// an argument captures a tail (its own bounds are checked by the binder).
+func positionalCapacity(params []*FunctionParameter) int {
+	capacity := 0
+	for _, p := range params {
+		if p.Inherited {
+			continue
+		}
+		if p.IsUnmatchedArgv || p.MixedTail {
+			return -1
+		}
+		if p.IsVarArg {
+			if p.VarArgMax <= 0 {
+				return -1
+			}
+			start := capacity
+			if p.PositionalArgIndex > 0 {
+				start = p.PositionalArgIndex - 1
+			}
+			return start + p.VarArgMax
+		}
+		if p.IsPositional && p.PositionalArgIndex > capacity {
+			capacity = p.PositionalArgIndex
+		}
+	}
+	return capacity
+}
+
+func (cmd *Command) PositionalCapacity() int   { return positionalCapacity(cmd.Parameters) }
+func (sc *SubCommand) PositionalCapacity() int { return positionalCapacity(sc.Parameters) }

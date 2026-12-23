@@ -7293,3 +7293,117 @@ func TestGenerateIssue553ParameterDefaults(t *testing.T) {
 		})
 	}
 }
+
+func TestStrictPositionals(t *testing.T) {
+	const source = `package app
+import "fmt"
+
+// App is a command ` + "\x60app\x60" + `.
+// Strict positionals: true
+
+// Root is a subcommand ` + "\x60app\x60" + `.
+func Root() { fmt.Println("root") }
+
+type Session struct{}
+func Open() (*Session,error) { fmt.Println("provider"); return &Session{},nil }
+
+// Group is a command ` + "\x60app generate\x60" + `.
+// Shared provider: session = Open
+
+// Workflows is a subcommand ` + "\x60app generate workflows\x60" + `.
+func Workflows(session *Session) { fmt.Println("workflows") }
+
+// Pair is a subcommand ` + "\x60app pair\x60" + `.
+// Flags:
+//
+//	first: @1 (required) First word
+//	second: @2 (optional) Second word
+func Pair(first,second string) { fmt.Printf("pair=%q,%q\n",first,second) }
+
+// Tail is a subcommand ` + "\x60app tail\x60" + `.
+// Flags:
+//
+//	words: ... Remaining words
+func Tail(words ...string) { fmt.Printf("tail=%q\n",words) }
+
+// Legacy is a command ` + "\x60app legacy\x60" + `.
+// Strict positionals: false
+
+// Legacy is a subcommand ` + "\x60app legacy\x60" + `.
+func Legacy() { fmt.Println("legacy") }
+`
+	for _, backend := range []string{"gnu", "go-flag", "plus-minus"} {
+		t.Run(backend, func(t *testing.T) {
+			input := fstest.MapFS{
+				"go.mod": {Data: []byte("module example.com/strict\n\ngo 1.22\n")},
+				"app.go": {Data: []byte(source)},
+			}
+			writer := NewCollectingFileWriter()
+			if err := GenerateWithFS(input, writer, ".", "", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "", GenerateOptions{CLIParser: backend}); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			for name, file := range input {
+				writeRuntimeFixture(t, filepath.Join(dir, name), string(file.Data))
+			}
+			for name, data := range writer.Files {
+				writeRuntimeFixture(t, filepath.Join(dir, name), string(data))
+			}
+			writeRuntimeFixture(t, filepath.Join(dir, "cmd/app/strict_kind_test.go"), `package main
+import ("testing"; "errors"; "example.com/strict/cmd")
+func TestStrictKind(t *testing.T) {
+	root, err := NewRoot("app","","","")
+	if err != nil { t.Fatal(err) }
+	err = root.Execute([]string{"generate","workflows","extra"})
+	var usage *cmd.UsageError
+	if !errors.As(err,&usage) || usage.Kind != cmd.UsageInvalidArguments {
+		t.Fatalf("expected invalid-arguments, got %v",err)
+	}
+}
+`)
+			test := exec.Command("go", "test", "./cmd/app", "-run", "^TestStrictKind$")
+			test.Dir = dir
+			test.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+			if out, err := test.CombinedOutput(); err != nil {
+				t.Fatalf("typed runtime: %v\n%s", err, out)
+			}
+			binary := filepath.Join(dir, "app")
+			build := exec.Command("go", "build", "-o", binary, "./cmd/app")
+			build.Dir = dir
+			build.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+			if out, err := build.CombinedOutput(); err != nil {
+				t.Fatalf("build: %v\n%s", err, out)
+			}
+			for _, tc := range []struct {
+				args []string
+				want string
+				fail bool
+			}{
+				{nil, "root\n", false},
+				{[]string{"--", "ignored"}, "expected at most 0 positional", true},
+				{[]string{"generate", "workflows"}, "provider\nworkflows\n", false},
+				{[]string{"generate", "workflows", "ignored"}, "expected at most 0 positional", true},
+				{[]string{"generate", "workflows", "--", "ignored"}, "expected at most 0 positional", true},
+				{[]string{"pair", "one"}, "pair=\"one\",\"\"\n", false},
+				{[]string{"pair", "one", "two"}, "pair=\"one\",\"two\"\n", false},
+				{[]string{"pair", "one", "two", "three"}, "expected at most 2 positional", true},
+				{[]string{"tail", "one", "two", "three"}, "tail=[\"one\" \"two\" \"three\"]\n", false},
+				{[]string{"legacy", "ignored"}, "legacy\n", false},
+				{[]string{"generate", "workflows", "--help"}, "", false},
+			} {
+				var stdout, stderr bytes.Buffer
+				c := exec.Command(binary, tc.args...)
+				c.Stdout = &stdout
+				c.Stderr = &stderr
+				err := c.Run()
+				if tc.fail {
+					if err == nil || stdout.Len() != 0 || !strings.Contains(stderr.String(), tc.want) {
+						t.Errorf("%v: stdout=%q stderr=%q err=%v", tc.args, stdout.String(), stderr.String(), err)
+					}
+				} else if err != nil || stdout.String() != tc.want {
+					t.Errorf("%v: stdout=%q stderr=%q err=%v", tc.args, stdout.String(), stderr.String(), err)
+				}
+			}
+		})
+	}
+}

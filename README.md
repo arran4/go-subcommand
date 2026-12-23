@@ -541,6 +541,20 @@ func Greet(name string) {
 ```
 Usage: `app greet John`
 
+By default surplus positional arguments retain legacy behavior. To reject
+them before the action or its providers run, add functionless metadata:
+
+```go
+// App is a command `app`.
+// Strict positionals: true
+```
+
+This applies to the selected command and its descendants; a child metadata
+declaration can set `Strict positionals: false`. Required, optional, variadic
+and unmatched declarations remain supported. `app greet John extra` then
+reports invalid arguments rather than silently discarding `extra`.
+**Since version:** unreleased.
+
 ### Variadic Arguments
 
 To accept a variable number of arguments, use a slice parameter and mark it with `...`.
