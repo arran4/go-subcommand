@@ -468,6 +468,8 @@ type FunctionParameter struct {
 	// It binds directly to native Go scalar types, pointers, and slices, preserving
 	// three-state semantics where the declared type can represent them.
 	OptionalValue bool
+	// LegacyBoolValues opts a named Go-flag bool into recognized adjacent literals.
+	LegacyBoolValues bool `json:",omitempty"`
 	// Generator specifies the source of the parameter value.
 	Generator GeneratorConfig
 	// Parser holds configuration for value parsing.
@@ -2944,6 +2946,17 @@ func (cmd *Command) MixedTree() bool {
 func (sc *SubCommand) MixedTree() bool {
 	return sc.MixedMode() || slices.ContainsFunc(sc.SubCommands, (*SubCommand).MixedTree)
 }
+
+func legacyBooleanFlags(params []*FunctionParameter) bool {
+	return slices.ContainsFunc(params, func(p *FunctionParameter) bool { return p.LegacyBoolValues && !p.Inherited })
+}
+func (cmd *Command) LegacyBooleanTree() bool {
+	return legacyBooleanFlags(cmd.Parameters) || slices.ContainsFunc(cmd.SubCommands, (*SubCommand).hasLegacyBooleanFlags)
+}
+func (sc *SubCommand) hasLegacyBooleanFlags() bool {
+	return legacyBooleanFlags(sc.Parameters) || slices.ContainsFunc(sc.SubCommands, (*SubCommand).hasLegacyBooleanFlags)
+}
+func (sc *SubCommand) LegacyBooleanTree() bool { return sc.Command.LegacyBooleanTree() }
 
 func (cmd *Command) MixedPath() string { return cmd.MainCmdName }
 
