@@ -554,6 +554,21 @@ func Greet(name string) {
 ```
 Usage: `app greet John`
 
+Surplus positional arguments are rejected before the action or its providers run.
+A blank variadic parameter explicitly accepts and discards extra positional words
+for that action only, without adding a CLI flag or weakening required arguments:
+
+```go
+// Greet is a subcommand `app greet`.
+// Flags:
+//
+//     name: @1 Name
+func Greet(name string, _ ...string) { fmt.Println(name) }
+```
+
+Use a named variadic parameter if the action needs the remaining values. `--`
+still ends flag parsing; it does not bypass a fixed-arity action's argument checks.
+
 ### Variadic Arguments
 
 To accept a variable number of arguments, use a slice parameter and mark it with `...`.

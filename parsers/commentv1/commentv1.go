@@ -65,6 +65,7 @@ type CommandTree struct {
 	DocStart             token.Pos
 	DocEnd               token.Pos
 	Parameters           []*model.FunctionParameter
+	DiscardTail          bool
 	ReturnsError         bool
 	ReturnCount          int
 	ActionSignatureError string
@@ -272,6 +273,7 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 					DocStart:               cmdTree.DocStart,
 					DocEnd:                 cmdTree.DocEnd,
 					Parameters:             clonedParams,
+					DiscardTail:            cmdTree.DiscardTail,
 					ReturnsError:           cmdTree.ReturnsError,
 					ReturnCount:            cmdTree.ReturnCount,
 					ActionSignature:        cmdTree.ActionSignature,
@@ -324,6 +326,7 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 			DocStart:             cmdTree.DocStart,
 			DocEnd:               cmdTree.DocEnd,
 			Parameters:           cmdTree.Parameters,
+			DiscardTail:          cmdTree.DiscardTail,
 			ReturnsError:         cmdTree.ReturnsError,
 			ReturnCount:          cmdTree.ReturnCount,
 			ActionSignature:      cmdTree.ActionSignature,
@@ -543,6 +546,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 			}
 
 			var params []*model.FunctionParameter
+			discardTail := false
 			usedFlagParams := make(map[string]bool)
 			allFuncParamNames := make(map[string]bool)
 			if s.Type.Params != nil {
@@ -560,6 +564,12 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 						if ellipsis, ok := expr.(*ast.Ellipsis); ok {
 							isVarArg = true
 							expr = ellipsis.Elt
+						}
+						// A blank variadic is deliberately ignored by the Go action, so
+						// it needs neither generated storage nor a CLI declaration.
+						if isVarArg && name.Name == "_" {
+							discardTail = true
+							continue
 						}
 
 						var err error
@@ -1041,6 +1051,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				ct.DocStart = s.Doc.Pos()
 				ct.DocEnd = s.Doc.End()
 				ct.Parameters = params
+				ct.DiscardTail = discardTail
 				ct.ReturnsError = returnsError
 				ct.ReturnCount = returnCount
 				ct.ActionSignature = signature.GeneratedType
@@ -1074,6 +1085,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				DocStart:             s.Doc.Pos(),
 				DocEnd:               s.Doc.End(),
 				Parameters:           params,
+				DiscardTail:          discardTail,
 				ReturnsError:         returnsError,
 				ReturnCount:          returnCount,
 				ActionSignature:      signature.GeneratedType,

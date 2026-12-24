@@ -1612,7 +1612,7 @@ func TestGenerate_GoFlagRuntimeFeatures(t *testing.T) {
 		t.Errorf("Expected written_data to outputFile, got data=%s, err=%v", string(data), err)
 	}
 
-	runTest("action error propagation", []string{"-req", "provided", "-fail-action", "true"}, true, "", "action sentinel error")
+	runTest("action error propagation", []string{"-req", "provided", "-fail-action=true"}, true, "", "action sentinel error")
 	runTest("mixed boundary", []string{"-req", "parent", "child", "--slc=c"}, false, "child_req=parent\nchild_slc=[c]", "")
 }
 
@@ -6895,7 +6895,7 @@ func Root(u func() *auth.User) error { return nil }
 	})
 }
 
-func runIssue561FixtureSuite(
+func runGeneratedRuntimeFixtureSuite(
 	t *testing.T,
 	fixtureBytes []byte,
 	txtarRelPath string,
@@ -7014,7 +7014,7 @@ func runIssue561FixtureSuite(
 }
 
 func TestGenerateIssue561ExplicitInferredArgs(t *testing.T) {
-	runIssue561FixtureSuite(
+	runGeneratedRuntimeFixtureSuite(
 		t,
 		issue561ExplicitInferredArgsFixture,
 		"templates/testdata/runtime/issue561_explicit_inferred_args.txtar",
@@ -7129,7 +7129,7 @@ func Root(user *auth.User) error { return nil }
 }
 
 func TestGenerateIssue561LegacyCompat(t *testing.T) {
-	runIssue561FixtureSuite(
+	runGeneratedRuntimeFixtureSuite(
 		t,
 		issue561LegacyCompatFixture,
 		"templates/testdata/runtime/issue561_legacy_compat.txtar",
@@ -7190,7 +7190,7 @@ func Root(primary, replica *db.Conn) error { return nil }
 }
 
 func TestGenerateIssue561MixedCleanup(t *testing.T) {
-	runIssue561FixtureSuite(
+	runGeneratedRuntimeFixtureSuite(
 		t,
 		issue561MixedCleanupFixture,
 		"templates/testdata/runtime/issue561_mixed_cleanup.txtar",
@@ -7381,4 +7381,26 @@ func TestGenerateIssue553ParameterDefaults(t *testing.T) {
 			}
 		})
 	}
+}
+
+//go:embed templates/testdata/runtime/issue595_strict_positionals.txtar
+var strictPositionalsFixture []byte
+
+func TestStrictPositionals(t *testing.T) {
+	runGeneratedRuntimeFixtureSuite(t, strictPositionalsFixture,
+		"templates/testdata/runtime/issue595_strict_positionals.txtar", nil,
+		func(t *testing.T, backend, dir, binary, go122Binary string) {
+			test := exec.Command("go", "test", "./cmd/app", "-run", "^TestStrictKind$")
+			test.Dir = dir
+			test.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+			if out, err := test.CombinedOutput(); err != nil {
+				t.Fatalf("typed runtime: %v\n%s", err, out)
+			}
+			for _, bin := range []string{binary, go122Binary} {
+				out, err := exec.Command(bin, "discard", "--help").CombinedOutput()
+				if err != nil || strings.Contains(string(out), "_") || !strings.Contains(string(out), "Name") {
+					t.Fatalf("blank variadic leaked into help: %v: %s", err, out)
+				}
+			}
+		})
 }

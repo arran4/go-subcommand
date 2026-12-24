@@ -346,6 +346,8 @@ type Command struct {
 	DocEnd token.Pos
 	// Parameters is the list of parameters (flags and arguments) for the command.
 	Parameters []*FunctionParameter
+	// DiscardTail is set by a blank variadic action parameter.
+	DiscardTail bool `json:",omitempty"`
 	// ReturnsError indicates if the command function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
@@ -1630,6 +1632,7 @@ type SubCommand struct {
 	// Parameters is the list of parameters for this subcommand.
 	Parameters             []*FunctionParameter
 	MixedDisplayParameters []*FunctionParameter `json:"-"`
+	DiscardTail            bool                 `json:",omitempty"`
 	// ReturnsError indicates if the function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
@@ -3012,3 +3015,34 @@ func (p *FunctionParameter) MixedProviderBinding(sig ResolvedParamSpec) (MixedPr
 func MixedAggregateField(name string) string { return "mixedValues_" + name }
 
 func (p *FunctionParameter) MixedAggregateField() string { return MixedAggregateField(p.Name) }
+
+// PositionalCapacity reports the fixed number of accepted words, or -1 when
+// an argument captures a tail (its own bounds are checked by the binder).
+func positionalCapacity(params []*FunctionParameter) int {
+	capacity := 0
+	for _, p := range params {
+		if p.Inherited {
+			continue
+		}
+		if p.IsUnmatchedArgv || p.MixedTail || p.IsVarArg {
+			return -1
+		}
+		if p.IsPositional && p.PositionalArgIndex > capacity {
+			capacity = p.PositionalArgIndex
+		}
+	}
+	return capacity
+}
+
+func (cmd *Command) PositionalCapacity() int {
+	if cmd.DiscardTail {
+		return -1
+	}
+	return positionalCapacity(cmd.Parameters)
+}
+func (sc *SubCommand) PositionalCapacity() int {
+	if sc.DiscardTail {
+		return -1
+	}
+	return positionalCapacity(sc.Parameters)
+}
