@@ -120,6 +120,8 @@ Use `(default: ...)` for explicit defaults. Do not assume a variadic declaration
 
 Common types include strings, booleans, integers, floats, durations, pointers, repeated slices, and typed I/O interfaces. For `io.Reader` and `io.Writer`, only `-` borrows the corresponding invocation stream; other values are filenames. See [I/O examples](../examples/#file-and-stream-arguments). GNU is the default CLI parser; [plus/minus](../../advanced/plus-minus-parser/) and Go-flag have distinct token rules.
 
+Generated flag help retains Go type notation (for example, `*string`). An explicit nil pointer, slice or map default is displayed as `(default: <unset>)`, distinct from an explicitly empty string `(default: "")`. This is display only; argument binding and optional-value behavior are unchanged. **Since version:** unreleased.
+
 A final `...any` tail can also bind [mixed typed arguments](../mixed-arguments/).
 
 See [feature versions](../feature-versions/) and the [full syntax reference](https://github.com/arran4/go-subcommand/blob/main/README.md#comment-syntax-guide).

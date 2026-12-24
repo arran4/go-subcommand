@@ -8875,7 +8875,7 @@ Optional value compatibility.
     {{formatFlagRow 32 0 "--root-mode, --mode, -m string" "" "Root mode."}}
 
 `optional` Flags:
-    {{formatFlagRow 32 0 "--tag [=mixed.Tag]" "" "Tag."}}
+    {{formatFlagRow 32 0 "--tag [=**mixed.Tag]" "" "Tag."}}
     {{formatFlagRow 32 0 "-h, --help" "" "Print this help message"}}
 
 Positional Arguments:
@@ -9477,7 +9477,7 @@ Optional value compatibility.
 .BR \-\-root\-mode, \-\-mode, \-m string
 Root mode.
 .TP
-.BR \-\-tag [=mixed.Tag]
+.BR \-\-tag [=**mixed.Tag]
 Tag.
 .TP
 .BR \-h, \-\-help

@@ -182,14 +182,16 @@ func TestPointerFlagUsage(t *testing.T) {
 		flag      string
 		def       string
 	}{
-		{"unset", FunctionParameter{Name: "comment", Type: "*string", FlagAliases: []string{"comment", "c"}, Default: "nil", HasDefaultValue: true}, "--comment, -c string", ""},
-		{"empty", FunctionParameter{Name: "label", Type: "*string", HasDefaultValue: true}, "--label string", `(default: "")`},
-		{"explicit default", FunctionParameter{Name: "label", Type: "*string", HasDefaultValue: true, Default: "light"}, "--label string", "(default: light)"},
-		{"optional nil string", FunctionParameter{Name: "label", Type: "*string", OptionalValue: true, HasDefaultValue: true, Default: "nil"}, "--label [=string]", "(default: nil)"},
-		{"required", FunctionParameter{Name: "count", Type: "*int", Required: true}, "--count int", "(required)"},
-		{"boolean", FunctionParameter{Name: "maybe", Type: "*bool"}, "--maybe", ""},
-		{"double pointer optional", FunctionParameter{Name: "tri", Type: "**string", OptionalValue: true}, "--tri [=string]", ""},
-		{"slice pointer optional", FunctionParameter{Name: "items", Type: "[]*string", OptionalValue: true}, "--items [=[]string]", ""},
+		{"unset", FunctionParameter{Name: "comment", Type: "*string", FlagAliases: []string{"comment", "c"}, Default: "nil", HasDefaultValue: true}, "--comment, -c *string", "(default: <unset>)"},
+		{"empty", FunctionParameter{Name: "label", Type: "*string", HasDefaultValue: true}, "--label *string", `(default: "")`},
+		{"explicit default", FunctionParameter{Name: "label", Type: "*string", HasDefaultValue: true, Default: "light"}, "--label *string", "(default: light)"},
+		{"optional nil string", FunctionParameter{Name: "label", Type: "*string", OptionalValue: true, HasDefaultValue: true, Default: "nil"}, "--label [=*string]", "(default: <unset>)"},
+		{"required", FunctionParameter{Name: "count", Type: "*int", Required: true}, "--count *int", "(required)"},
+		{"boolean", FunctionParameter{Name: "maybe", Type: "*bool"}, "--maybe *bool", ""},
+		{"double pointer optional", FunctionParameter{Name: "tri", Type: "**string", OptionalValue: true}, "--tri [=**string]", ""},
+		{"slice pointer optional", FunctionParameter{Name: "items", Type: "[]*string", OptionalValue: true}, "--items [=[]*string]", ""},
+		{"nil slice", FunctionParameter{Name: "items", Type: "[]string", Default: "nil", HasDefaultValue: true}, "--items []string", "(default: <unset>)"},
+		{"implicit pointer", FunctionParameter{Name: "label", Type: "*string"}, "--label *string", ""},
 		{"scalar default nil string", FunctionParameter{Name: "label", Type: "string", Default: "nil", HasDefaultValue: true}, "--label string", `(default: "nil")`},
 	}
 	for _, tt := range tests {

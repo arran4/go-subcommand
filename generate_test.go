@@ -3403,8 +3403,8 @@ func TestGenerate_ManWhitespace(t *testing.T) {
 		t.Fatalf("synopsis parameters are not separated correctly:\n%s", output)
 	}
 
-	if !strings.Contains(output, `.BR \-\-label string`+"\nOptional label.") || strings.Contains(output, "*string") || strings.Contains(output, "(default: nil)") {
-		t.Fatalf("pointer flag man page exposes Go implementation detail:\n%s", output)
+	if !strings.Contains(output, `.BR \-\-label *string`+"\nOptional label. (default: <unset>)") || strings.Contains(output, "(default: nil)") {
+		t.Fatalf("pointer flag man page misrepresents an unset default:\n%s", output)
 	}
 	sawDefault := false
 	sawNoDefault := false

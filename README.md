@@ -266,6 +266,8 @@ comment immediately above a declaration to annotate it from the preceding line.
 A `Flags:` entry takes precedence over inline and preceding annotations for
 the same parameter.
 
+Generated flag help retains Go type notation (for example, `*string`). An explicit nil pointer, slice or map default is displayed as `(default: <unset>)`, distinct from an explicitly empty string `(default: "")`. This is display only; argument binding and optional-value behavior are unchanged. **Since version:** unreleased.
+
 #### Optional-value flags
 
 **Since version:** v0.0.32 (GNU).

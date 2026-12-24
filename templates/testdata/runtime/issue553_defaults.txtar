@@ -74,8 +74,8 @@ Subcommands:
 
 
 Flags:
-    --theme string        (default: light)   flag: Theme: light|dark
-    --theme-file string                      flag: Path to CSS theme file
+    --theme *string        (default: light)     flag: Theme: light|dark
+    --theme-file *string   (default: <unset>)   flag: Path to CSS theme file
 -- expected/child.stderr --
 Usage: defaults [flags...] child [flags...]
 
@@ -84,14 +84,15 @@ Nested defaults.
 
 
 `defaults` Flags:
-    --theme string            (default: light)   flag: Theme: light|dark
-    --theme-file string                          flag: Path to CSS theme file
+    --theme *string            (default: light)     flag: Theme: light|dark
+    --theme-file *string       (default: <unset>)   flag: Path to CSS theme file
 
 `child` Flags:
-    --code-tab-width int      (default: 4)       flag: Tab width in code blocks
-    --footnote-order string                      flag: Ordering of authored vs
-                                                 link footnotes
-    -h, --help                                   Print this help message
+    --code-tab-width *int      (default: 4)         flag: Tab width in code
+                                                    blocks
+    --footnote-order *string                        flag: Ordering of authored
+                                                    vs link footnotes
+    -h, --help                                      Print this help message
 -- expected/scalar.stderr --
 Usage: defaults [flags...] scalar [flags...]
 
@@ -100,13 +101,13 @@ Scalar defaults.
 
 
 `defaults` Flags:
-    --theme string        (default: light)     flag: Theme: light|dark
-    --theme-file string                        flag: Path to CSS theme file
+    --theme *string        (default: light)     flag: Theme: light|dark
+    --theme-file *string   (default: <unset>)   flag: Path to CSS theme file
 
 `scalar` Flags:
-    --label string        (default: "light")   Label.
-    --path string                              flag: Path
-    --text string         (default: "")        Explicit empty text.
-    --clear               (default: false)     Explicit false.
-    --count int           (default: 0)         Explicit zero.
-    -h, --help                                 Print this help message
+    --label string         (default: "light")   Label.
+    --path string                               flag: Path
+    --text string          (default: "")        Explicit empty text.
+    --clear                (default: false)     Explicit false.
+    --count int            (default: 0)         Explicit zero.
+    -h, --help                                  Print this help message
