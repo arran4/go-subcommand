@@ -49,8 +49,12 @@ Unmatched tokens are preserved verbatim.
 {{ range .Parameters }}
 {{- if not .IsUnmatchedArgv }}
 .TP
-.BR {{ if .FlagAliases }}{{ range $i, $f := .FlagAliases }}{{if $i}}, {{end}}\-{{$f}}{{end}}{{else}}\-{{ .Name }}{{end}}
-({{ .Type }}){{ if .Description }} {{ .Description }}{{ end }}{{ if .Default }} (default: {{ .Default }}){{ end }}
+{{- if .IsPositional }}
+.B {{ .PositionalString }}
+{{- else }}
+.BR {{ replace .FlagString "-" "\\-" }}
+{{- end }}
+{{ .Description }}{{ with .UsageDefaultString }} {{ . }}{{ end }}
 {{ end }}
 {{- end }}
 {{- end }}

@@ -1247,6 +1247,11 @@ func (p *FunctionParameter) DefaultString() string {
 // parameters use '-' as a stream selector, so their help must describe the
 // stream rather than leave users to infer that '-' is not a literal filename.
 func (p *FunctionParameter) UsageDefaultString() string {
+	// Distinguish an explicitly unset Go value from an empty string or
+	// collection, without hiding the Go type in the flag syntax.
+	if !p.Required && p.HasDefaultValue && p.Default == "nil" && (p.HasPointer() || p.IsSlice() || strings.HasPrefix(p.Type, "map[")) {
+		return "(default: <unset>)"
+	}
 	if p.HasDefaultValue && p.Default == "-" {
 		if p.IsReader() {
 			return "(default: stdin via '-')"
