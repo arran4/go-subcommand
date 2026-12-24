@@ -42,6 +42,26 @@ go run ./cmd/settings --help
 The action prints `label="light" path=""`. Help shows a default for
 `--label` and leaves the default column empty for `--path`.
 
+## Positional arguments
+
+Fixed-arity actions reject surplus positional arguments before acquiring
+providers or calling the action. To intentionally accept and discard surplus
+arguments for one action, declare a blank variadic parameter:
+
+```go
+// Greet is a subcommand `app greet`.
+// Flags:
+//
+//     name: @1 Name
+func Greet(name string, _ ...string) { fmt.Println(name) }
+```
+
+The required name still has to be supplied. The blank variadic is not a flag
+or a value exposed to the action; use a named variadic when the action needs
+the remaining words. A blank `...any` is also valid, while a named `...any`
+retains its mixed-tail behavior. Explicit variadic bounds and unmatched
+captures are unchanged. `--` ends flag parsing, not argument validation.
+
 ## Copyable example
 
 Save the following as `complex.go` in a fresh Go module. This is the action source from [examples/complex](https://github.com/arran4/go-subcommand/tree/v0.0.33/examples/complex), excluding its generation directive.

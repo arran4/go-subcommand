@@ -346,6 +346,8 @@ type Command struct {
 	DocEnd token.Pos
 	// Parameters is the list of parameters (flags and arguments) for the command.
 	Parameters []*FunctionParameter
+	// DiscardTail is set by a blank variadic action parameter.
+	DiscardTail bool `json:",omitempty"`
 	// ReturnsError indicates if the command function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
@@ -1630,6 +1632,7 @@ type SubCommand struct {
 	// Parameters is the list of parameters for this subcommand.
 	Parameters             []*FunctionParameter
 	MixedDisplayParameters []*FunctionParameter `json:"-"`
+	DiscardTail            bool                 `json:",omitempty"`
 	// ReturnsError indicates if the function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
@@ -3013,21 +3016,6 @@ func MixedAggregateField(name string) string { return "mixedValues_" + name }
 
 func (p *FunctionParameter) MixedAggregateField() string { return MixedAggregateField(p.Name) }
 
-// StrictPositionalsEnabled reports the nearest explicitly selected policy.
-func (cmd *Command) StrictPositionalsEnabled() bool {
-	return cmd.Metadata == nil || cmd.Metadata.AllowSurplusPositionals == nil || !*cmd.Metadata.AllowSurplusPositionals
-}
-
-func (sc *SubCommand) StrictPositionalsEnabled() bool {
-	if sc.Metadata != nil && sc.Metadata.AllowSurplusPositionals != nil {
-		return !*sc.Metadata.AllowSurplusPositionals
-	}
-	if sc.Parent != nil {
-		return sc.Parent.StrictPositionalsEnabled()
-	}
-	return sc.Command == nil || sc.Command.StrictPositionalsEnabled()
-}
-
 // PositionalCapacity reports the fixed number of accepted words, or -1 when
 // an argument captures a tail (its own bounds are checked by the binder).
 func positionalCapacity(params []*FunctionParameter) int {
@@ -3046,5 +3034,15 @@ func positionalCapacity(params []*FunctionParameter) int {
 	return capacity
 }
 
-func (cmd *Command) PositionalCapacity() int   { return positionalCapacity(cmd.Parameters) }
-func (sc *SubCommand) PositionalCapacity() int { return positionalCapacity(sc.Parameters) }
+func (cmd *Command) PositionalCapacity() int {
+	if cmd.DiscardTail {
+		return -1
+	}
+	return positionalCapacity(cmd.Parameters)
+}
+func (sc *SubCommand) PositionalCapacity() int {
+	if sc.DiscardTail {
+		return -1
+	}
+	return positionalCapacity(sc.Parameters)
+}

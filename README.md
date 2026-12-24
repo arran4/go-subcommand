@@ -554,20 +554,20 @@ func Greet(name string) {
 ```
 Usage: `app greet John`
 
-Surplus positional arguments are rejected before the action or its providers
-run. To keep legacy behavior for a command and its descendants, add
-functionless metadata:
+Surplus positional arguments are rejected before the action or its providers run.
+A blank variadic parameter explicitly accepts and discards extra positional words
+for that action only, without adding a CLI flag or weakening required arguments:
 
 ```go
-// App is a command `app`.
-// Allow surplus positionals: true
+// Greet is a subcommand `app greet`.
+// Flags:
+//
+//     name: @1 Name
+func Greet(name string, _ ...string) { fmt.Println(name) }
 ```
 
-The opt-out directive name is provisional. A child declaration can re-enable
-strict checks with `Allow surplus positionals: false`. Required, optional, variadic
-and unmatched declarations (including explicit variadic bounds) remain supported. Without an opt-out, `app greet John extra`
-reports invalid arguments rather than silently discarding `extra`.
-**Since version:** unreleased.
+Use a named variadic parameter if the action needs the remaining values. `--`
+still ends flag parsing; it does not bypass a fixed-arity action's argument checks.
 
 ### Variadic Arguments
 

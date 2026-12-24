@@ -28,30 +28,6 @@ An optional [No command: error](../no-command-policy/) directive changes bare
 invocation to a typed usage error/status 1. It belongs only on a functionless
 application root and conflicts with root actions and default routes.
 
-**Strict positionals (unreleased).** Surplus positional arguments are rejected
-before the selected action or its providers run by default. Add
-`Allow surplus positionals: true` to a functionless declaration to preserve legacy
-behavior for that command and its descendants. The opt-out directive name is
-provisional. Children may re-enable checks with `Allow surplus positionals: false`.
-Declared positional and optional arguments, variadic tails, and unmatched
-captures keep their existing meaning, including explicit variadic bounds.
-`--` ends flag
-parsing but does not allow surplus arguments. This policy applies to all three
-runtime parser backends.
-
-```go
-// App is a command `app`.
-
-// Greet is a subcommand `app greet`.
-// Flags:
-//
-//     name: @1 Name
-func Greet(name string) { fmt.Println(name) }
-```
-
-After generating, `app greet John` prints `John`; `app greet John extra`
-exits with an invalid-arguments error, without calling Greet.
-
 An implicit root, inferred from `app generate`, has the same no-action behaviour
 without explicit root help metadata. A real `is a subcommand` function at `app`
 declares an executable root action. A literal `app root` remains a child, including

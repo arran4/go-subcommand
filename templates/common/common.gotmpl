@@ -939,7 +939,7 @@ func (s *DurationPointerSlice) Set(value string) error {
 
 
 {{- define "strict_positionals" -}}
-{{- if and .StrictPositionalsEnabled (ge .PositionalCapacity 0) }}
+{{- if ge .PositionalCapacity 0 }}
 	if len(remainingArgs) > {{.PositionalCapacity}} {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most {{.PositionalCapacity}} positional arguments, got %d", len(remainingArgs))
 	}
