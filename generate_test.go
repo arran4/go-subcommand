@@ -1611,8 +1611,94 @@ func TestGenerate_GoFlagRuntimeFeatures(t *testing.T) {
 		t.Errorf("Expected written_data to outputFile, got data=%s, err=%v", string(data), err)
 	}
 
-	runTest("action error propagation", []string{"-req", "provided", "-fail-action", "true"}, true, "", "action sentinel error")
+	runTest("action error propagation", []string{"-req", "provided", "-fail-action=true"}, true, "", "action sentinel error")
 	runTest("mixed boundary", []string{"-req", "parent", "child", "--slc=c"}, false, "child_req=parent\nchild_slc=[c]", "")
+}
+
+func TestLegacyBooleanValues(t *testing.T) {
+	const source = `package app
+import "fmt"
+
+// Root is a subcommand ` + "`app`" + `.
+// Flags:
+//
+//	authors: (legacy bool values) --gentoo-authors --generated-ebuild-gentoo-authors Authors
+func Root(authors []bool) { fmt.Printf("root=%v\n",authors) }
+
+// Workflows is a subcommand ` + "`app generate workflows`" + `.
+// Flags:
+//
+//	authors: (from parent)
+//	localAuthors: (legacy bool values) --gentoo-authors --generated-ebuild-gentoo-authors Local authors
+//	scalar: (legacy bool values) --scalar Scalar
+//	pointer: (legacy bool values) --pointer Pointer
+//	pointers: (legacy bool values) --pointers Pointers
+//	ordinary: --ordinary Ordinary value
+//	words: ... Words
+func Workflows(authors,localAuthors []bool, scalar bool, pointer *bool, pointers []*bool, ordinary bool, words ...string) {
+	p := "nil"
+	if pointer != nil { p = fmt.Sprint(*pointer) }
+	var ps []bool
+	for _,v:=range pointers {ps=append(ps,*v)}
+	fmt.Printf("global=%v local=%v scalar=%t pointer=%s pointers=%v ordinary=%t words=%v\n",authors,localAuthors,scalar,p,ps,ordinary,words)
+}
+
+// False is a subcommand ` + "`app false`" + `.
+func False() { fmt.Println("false command") }
+
+// Mixed is a subcommand ` + "`app mixed`" + `.
+// Flags:
+//
+//	authors: (from parent)
+//	local: (legacy bool values) --local Local value
+//	words: ... Words
+func Mixed(authors []bool, local []bool, words ...any) { fmt.Printf("mixed=%v,%v,%v\n",authors,local,words) }
+`
+	input := fstest.MapFS{
+		"go.mod": {Data: []byte("module example.com/legacybool\n\ngo 1.22\n")},
+		"app.go": {Data: []byte(source)},
+	}
+	invalidWriter := NewCollectingFileWriter()
+	if err := GenerateWithFS(input, invalidWriter, ".", "", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "", GenerateOptions{CLIParser: "gnu"}); err == nil || !strings.Contains(err.Error(), "(legacy bool values)") {
+		t.Fatalf("expected unsupported backend error, got %v", err)
+	}
+	writer := NewCollectingFileWriter()
+	if err := GenerateWithFS(input, writer, ".", "", "commentv1", &parsers.ParseOptions{Recursive: true}, false, false, nil, false, false, "", "", "", GenerateOptions{CLIParser: "go-flag"}); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	for name, file := range input {
+		writeRuntimeFixture(t, filepath.Join(dir, name), string(file.Data))
+	}
+	for name, data := range writer.Files {
+		writeRuntimeFixture(t, filepath.Join(dir, name), string(data))
+	}
+	binary := filepath.Join(dir, "app")
+	build := exec.Command("go", "build", "-o", binary, "./cmd/app")
+	build.Dir = dir
+	build.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build: %v\n%s", err, out)
+	}
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--gentoo-authors", "off", "-generated-ebuild-gentoo-authors", "YES", "generate", "workflows", "--gentoo-authors", "NO", "-generated-ebuild-gentoo-authors=on", "--scalar", "Off", "--pointer", "t", "--pointers", "0", "--pointers=1"}, "global=[false true] local=[false true] scalar=false pointer=true pointers=[false true] ordinary=false words=[]\n"},
+		{[]string{"--gentoo-authors", "false"}, "false command\n"},
+		{[]string{"--gentoo-authors", " false ", "generate", "workflows", "--gentoo-authors", " YES ", "--pointer= off "}, "global=[false] local=[true] scalar=false pointer=false pointers=[] ordinary=false words=[]\n"},
+		{[]string{"--gentoo-authors", " off ", "mixed", "--local", " YES "}, "mixed=[false],[true],[]\n"},
+		{[]string{"--gentoo-authors", "generate", "workflows", "--gentoo-authors", "not-a-boolean"}, "global=[true] local=[true] scalar=false pointer=nil pointers=[] ordinary=false words=[not-a-boolean]\n"},
+		{[]string{"generate", "workflows", "--gentoo-authors", "--", "false"}, "global=[] local=[true] scalar=false pointer=nil pointers=[] ordinary=false words=[false]\n"},
+		{[]string{"generate", "workflows", "--ordinary", "false"}, "global=[] local=[] scalar=false pointer=nil pointers=[] ordinary=true words=[false]\n"},
+		{[]string{"--gentoo-authors", "off", "mixed", "--local", "YES", "--local=false", "text"}, "mixed=[false],[true false],[text]\n"},
+	} {
+		command := exec.Command(binary, tc.args...)
+		out, err := command.CombinedOutput()
+		if err != nil || string(out) != tc.want {
+			t.Errorf("%v: output=%q err=%v, want %q", tc.args, out, err, tc.want)
+		}
+	}
 }
 
 //go:embed templates/testdata/runtime/issue403_presence.txtar
@@ -3285,7 +3371,7 @@ func TestGenerate_ManWhitespace(t *testing.T) {
 	fsys := fstest.MapFS{
 		"go.mod":      &fstest.MapFile{Data: []byte("module example.com/app\n\ngo 1.25.0\n")},
 		"main.go":     &fstest.MapFile{Data: []byte("package main\n\n// Root is a subcommand `app` -- application root\nfunc Root() {}\n")},
-		"pkg1/cmd.go": &fstest.MapFile{Data: []byte("package pkg1\n\n// Cmd1 is a subcommand `app cmd1` -- test command\n// Flags:\n//\tparam1: (default: \"foo\") Parameter 1\n//\tparam2: Parameter 2\nfunc Cmd1(param1 string, param2 int) {}\n")},
+		"pkg1/cmd.go": &fstest.MapFile{Data: []byte("package pkg1\n\n// Cmd1 is a subcommand `app cmd1` -- test command\n// Flags:\n//\tparam1: (default: \"foo\") Parameter 1\n//\tparam2: Parameter 2\n//\tlabel: --label (default: nil) Optional label.\nfunc Cmd1(param1 string, param2 int, label *string) {}\n")},
 	}
 
 	generate := func() []byte {
@@ -3308,10 +3394,13 @@ func TestGenerate_ManWhitespace(t *testing.T) {
 	}
 
 	output := string(first)
-	if !strings.Contains(output, "\n[param1] [param2]\n") {
+	if !strings.Contains(output, "\n[param1] [param2] [label]\n") {
 		t.Fatalf("synopsis parameters are not separated correctly:\n%s", output)
 	}
 
+	if !strings.Contains(output, `.BR \-\-label *string`+"\nOptional label. (default: <unset>)") || strings.Contains(output, "(default: nil)") {
+		t.Fatalf("pointer flag man page misrepresents an unset default:\n%s", output)
+	}
 	sawDefault := false
 	sawNoDefault := false
 	for i, line := range strings.Split(output, "\n") {
@@ -6801,7 +6890,7 @@ func Root(u func() *auth.User) error { return nil }
 	})
 }
 
-func runIssue561FixtureSuite(
+func runGeneratedRuntimeFixtureSuite(
 	t *testing.T,
 	fixtureBytes []byte,
 	txtarRelPath string,
@@ -6920,7 +7009,7 @@ func runIssue561FixtureSuite(
 }
 
 func TestGenerateIssue561ExplicitInferredArgs(t *testing.T) {
-	runIssue561FixtureSuite(
+	runGeneratedRuntimeFixtureSuite(
 		t,
 		issue561ExplicitInferredArgsFixture,
 		"templates/testdata/runtime/issue561_explicit_inferred_args.txtar",
@@ -7035,7 +7124,7 @@ func Root(user *auth.User) error { return nil }
 }
 
 func TestGenerateIssue561LegacyCompat(t *testing.T) {
-	runIssue561FixtureSuite(
+	runGeneratedRuntimeFixtureSuite(
 		t,
 		issue561LegacyCompatFixture,
 		"templates/testdata/runtime/issue561_legacy_compat.txtar",
@@ -7096,7 +7185,7 @@ func Root(primary, replica *db.Conn) error { return nil }
 }
 
 func TestGenerateIssue561MixedCleanup(t *testing.T) {
-	runIssue561FixtureSuite(
+	runGeneratedRuntimeFixtureSuite(
 		t,
 		issue561MixedCleanupFixture,
 		"templates/testdata/runtime/issue561_mixed_cleanup.txtar",
@@ -7287,4 +7376,26 @@ func TestGenerateIssue553ParameterDefaults(t *testing.T) {
 			}
 		})
 	}
+}
+
+//go:embed templates/testdata/runtime/issue595_strict_positionals.txtar
+var strictPositionalsFixture []byte
+
+func TestStrictPositionals(t *testing.T) {
+	runGeneratedRuntimeFixtureSuite(t, strictPositionalsFixture,
+		"templates/testdata/runtime/issue595_strict_positionals.txtar", nil,
+		func(t *testing.T, backend, dir, binary, go122Binary string) {
+			test := exec.Command("go", "test", "./cmd/app", "-run", "^TestStrictKind$")
+			test.Dir = dir
+			test.Env = append(os.Environ(), "GOTOOLCHAIN=local")
+			if out, err := test.CombinedOutput(); err != nil {
+				t.Fatalf("typed runtime: %v\n%s", err, out)
+			}
+			for _, bin := range []string{binary, go122Binary} {
+				out, err := exec.Command(bin, "discard", "--help").CombinedOutput()
+				if err != nil || strings.Contains(string(out), "_") || !strings.Contains(string(out), "Name") {
+					t.Fatalf("blank variadic leaked into help: %v: %s", err, out)
+				}
+			}
+		})
 }

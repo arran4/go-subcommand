@@ -528,6 +528,9 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
 			return err
@@ -668,6 +671,9 @@ func (c *Run) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	{
@@ -919,6 +925,9 @@ func (c *Custom) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	{
@@ -1397,6 +1406,9 @@ func (c *DbReport) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	{
 		v, err := c.Primary()
@@ -1618,6 +1630,9 @@ func (c *DbSwap) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	{

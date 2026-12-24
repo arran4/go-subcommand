@@ -2265,32 +2265,32 @@ Short boolean toggles use -x to enable and +x to disable. Long options use --nam
 .SH OPTIONS
 
 .TP
-.BR \-enable, \-alpha, \-a
-(bool) Alpha toggle. (default: true)
+.BR \-\-enable, \-\-alpha, \-a
+Alpha toggle. (default: true)
 
 .TP
-.BR \-beta, \-b
-(bool) Beta toggle. (default: false)
+.BR \-\-beta, \-b
+Beta toggle. (default: false)
 
 .TP
-.BR \-both, \-ab
-(bool) One long option. (default: false)
+.BR \-\-both, \-\-ab
+One long option. (default: false)
 
 .TP
-.BR \-count
-(int) Count. (default: 7)
+.BR \-\-count int
+Count. (default: 7)
 
 .TP
-.BR \-label
-(string) Label. (default: base)
+.BR \-\-label string
+Label. (default: "base")
 
 .TP
-.BR \-seen
-(map[string]bool) Explicit inputs.
+.BR \-\-seen map[string]bool
+Explicit inputs.
 
 .TP
-.BR \-args
-(string) Literal positional tail.
+.B [args...]
+Literal positional tail.
 
 
 .SH SEE ALSO

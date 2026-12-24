@@ -138,9 +138,9 @@ func Echo(in io.Reader, out io.Writer, closeIn io.ReadCloser, closeOut io.WriteC
   },
   {
     "args": ["--", "--help"],
-    "stdout": "root: hello world\n",
-    "stderr": "",
-    "status": 0
+    "stdout": "",
+    "stderr": "Error: expected at most 0 positional arguments, got 1\n",
+    "status": 1
   }
 ]
 -- expected/root.go --
@@ -586,6 +586,9 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
 			return err
@@ -689,6 +692,9 @@ func (c *Child) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	if c.CommandAction != nil {
@@ -1056,6 +1062,9 @@ func (c *Mixed) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	if err := c.commitAll(); err != nil {
 		return err
 	}
@@ -1369,6 +1378,9 @@ func (c *Echo) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 	for _, fn := range stagedIO {
 		if err := fn(); err != nil {

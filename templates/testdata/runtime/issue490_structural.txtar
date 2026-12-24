@@ -851,6 +851,9 @@ func (c *Arguments) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 1 positional arguments, got %d", len(remainingArgs))
+	}
 	if len(remainingArgs) < 1 {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
 	}
@@ -1184,6 +1187,9 @@ func (c *Context) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Context(management.Context) })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application context", Method: "Context"}
@@ -1397,6 +1403,9 @@ func (c *ContextShow) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ ContextShow(management.Context) })
 	if !ok {
@@ -1751,6 +1760,9 @@ func (c *Count) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Count(management.Count) })
 	if !ok {
@@ -2278,6 +2290,9 @@ func (c *Fail) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 1 positional arguments, got %d", len(remainingArgs))
 	}
 	if len(remainingArgs) < 1 {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
@@ -3559,6 +3574,9 @@ func (c *HistoryScreen) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ HistoryScreen() })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application history screen", Method: "HistoryScreen"}
@@ -3845,6 +3863,9 @@ func (c *Inspect) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Inspect() })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application inspect", Method: "Inspect"}
@@ -4123,6 +4144,9 @@ func (c *Pair) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
 		Pair(errors_2.Name, management.Name) error
@@ -4461,6 +4485,9 @@ func (c *Read) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Read(io.ReadCloser) error })
 	if !ok {
@@ -5033,6 +5060,9 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	dispatcher, ok := c.dispatcher.(interface{ Root(management.Context) })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application", Method: "Root"}
@@ -5246,6 +5276,9 @@ func (c *Run) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Root(management.Context) })
 	if !ok {
@@ -5511,6 +5544,9 @@ func (c *Save) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 1 positional arguments, got %d", len(remainingArgs))
 	}
 	if len(remainingArgs) < 1 {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
@@ -6049,6 +6085,9 @@ func (c *SessionList) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ SessionList(bool) error })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application session list", Method: "SessionList"}
@@ -6330,6 +6369,9 @@ func (c *SessionSwitch) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 1 positional arguments, got %d", len(remainingArgs))
 	}
 	if len(remainingArgs) < 1 {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
@@ -6668,6 +6710,9 @@ func (c *Shell) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface{ Shell() error })
 	if !ok {
 		return &ErrDispatcherMethodNotImplemented{Command: "application shell", Method: "Shell"}
@@ -6993,6 +7038,9 @@ func (c *Write) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 	dispatcher, ok := c.RootCmd.dispatcher.(interface {
 		Write(*management.Resource, io.WriteCloser) error
@@ -8788,6 +8836,9 @@ func (c *Named) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 1 positional arguments, got %d", len(remainingArgs))
+	}
 	if len(remainingArgs) < 1 {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
 	}
@@ -9105,6 +9156,9 @@ func (c *Nested) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 1 positional arguments, got %d", len(remainingArgs))
 	}
 	if len(remainingArgs) < 1 {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
@@ -9448,6 +9502,9 @@ func (c *Remote) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 1 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 1 positional arguments, got %d", len(remainingArgs))
 	}
 	if len(remainingArgs) < 1 {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 1 positional arguments, got %d", len(remainingArgs))
@@ -10058,6 +10115,9 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 	dispatcher, ok := c.dispatcher.(interface {
 		Root(string, string, string) error

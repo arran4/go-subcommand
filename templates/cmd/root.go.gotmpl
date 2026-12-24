@@ -618,6 +618,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
 
 	{{- if .FunctionName }}
 
+{{- template "strict_positionals" . }}
 {{- template "positional_args_parsing" .OrdinaryPositionalParams }}
 	{{- template "mixed_bind" . }}
  {{- if and .Separated .FunctionName}}
