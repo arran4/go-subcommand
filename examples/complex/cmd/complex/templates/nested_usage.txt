@@ -6,15 +6,12 @@ A nested command
 This command demonstrates a nested command under 'toplevel'.
 It takes an integer and a boolean.
 
-Subcommands:
-    help         Print this help message
-    usage        Print this usage message
-
 
 
 `toplevel` Flags:
-    --name, -n string   (default: "world")   The name to greet
+    {{formatFlagRow 19 20 "--name, -n string" "(default: \"world\")" "The name to greet"}}
 
 `nested` Flags:
-    --count, -c int     (default: 1)         Number of times to repeat
-    --verbose, -v       (default: false)     Enable verbose output
+    {{formatFlagRow 19 20 "--count, -c int" "(default: 1)" "Number of times to repeat"}}
+    {{formatFlagRow 19 20 "--verbose, -v" "(default: false)" "Enable verbose output"}}
+    {{formatFlagRow 19 20 "-h, --help" "" "Print this help message"}}

@@ -383,48 +383,25 @@ jobs:
         with:
           go-version: stable
 
-      - name: Run generation with --clean
-        run: go run ./cmd/gosubc generate --clean --project-provenance=false --timestamp=false
+      - name: Regenerate gosubc and standalone examples
+        run: bash .github/scripts/examples.sh generate
 
-      - name: Verify Examples (go run & test)
-        run: |
-          (cd examples/basic1 && go test ./...)
-          (cd examples/complex && go test ./...)
-          (cd examples/defaultexpr && go test ./...)
-          (cd examples/returns && go test ./...)
-          (cd examples/structural && go generate . && go test ./...)
-          (cd examples/structural && GOTOOLCHAIN=go1.22.12 go test ./...)
-          (cd examples/mixed && go generate . && go test -count=1 ./...)
+      - name: Test all examples with stable Go
+        run: bash .github/scripts/examples.sh test
 
-      - name: Verify mixed example with Go 1.22.12
-        working-directory: examples/mixed
-        run: |
-          go122="$(GOTOOLCHAIN=go1.22.12 go env GOROOT)/bin/go"
-          export GOTOOLCHAIN=local
-          "$go122" version
-          "$go122" test -count=1 ./...
-          "$go122" vet ./...
-
-      - name: Verify (Vet)
-        run: |
-          go vet .
-          go vet ./cmd/gosubc
-          go vet ./templates
-
-          (cd examples/basic1 && go vet ./...)
-          (cd examples/complex && go vet ./...)
-          (cd examples/defaultexpr && go vet ./...)
-          (cd examples/returns && go vet ./...)
-          (cd examples/structural && go vet ./...)
-          (cd examples/mixed && go vet ./...)
-
-
-
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+      - name: Set up the independent Go 1.22 compiler
+        uses: actions/setup-go@v7
         with:
-          version: latest
-          install-mode: goinstall
+          go-version: '1.22.12'
+          cache: false
+
+      - name: Test generated examples with actual Go 1.22.12
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        run: |
+          [[ "$(go env GOVERSION)" == "go1.22.12" ]]
+          bash .github/scripts/examples.sh test examples/mixed examples/structural
 
       - name: Check for changes
         id: check_changes

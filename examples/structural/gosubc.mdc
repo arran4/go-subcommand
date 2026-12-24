@@ -4,3 +4,4 @@ dispatcher-package: dispatch
 emit-go-generate: false
 project-provenance: false
 timestamp: false
+prov-version: "(devel)"

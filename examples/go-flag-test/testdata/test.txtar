@@ -4,12 +4,14 @@ stdout 'verbose'
 stdout 'a'
 stdout 'b'
 stdout 'c'
+stdout 'arg=pos1'
+stdout 'arg=pos2'
 
 ! exec go-flag-test -abc
 stderr 'Error: flag provided but not defined: -abc'
 
 exec go-flag-test child -v
-stdout 'App in='
+! stdout 'App in='
 stdout 'Child v= true'
 
 exec go-flag-test -- child -v
@@ -20,7 +22,7 @@ stdout 'App in='
 
 # test that -- acts as a terminator normally, but when passed to a value-taking flag, it is treated as a value, and child dispatch continues.
 exec go-flag-test -name -- child
-stdout 'name: --'
+! stdout 'App in='
 stdout 'Child v= false'
 
 exec go-flag-test -verbose -- child

@@ -6,12 +6,13 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/arran4/go-subcommand/examples/returns"
-	"github.com/arran4/go-subcommand/examples/returns/cmd"
 	"os"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/arran4/go-subcommand/examples/returns"
+	"github.com/arran4/go-subcommand/examples/returns/cmd"
 )
 
 var _ Cmd = (*Simple)(nil)
@@ -30,20 +31,26 @@ type UsageDataSimple struct {
 }
 
 func (c *Simple) Usage() {
-	err := executeUsage(os.Stderr, "simple_usage.txt", UsageDataSimple{c, false})
+	err := executeUsage(c.outputStderr(), "simple_usage.txt", UsageDataSimple{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
+
+func (c *Simple) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Simple) commandPath() string { return "returns simple" }
 
 func (c *Simple) UsageRecursive() {
-	err := executeUsage(os.Stderr, "simple_usage.txt", UsageDataSimple{c, true})
+	err := executeUsage(c.outputStderr(), "simple_usage.txt", UsageDataSimple{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
-func (c *Simple) Execute(args []string) error {
+func (c *Simple) Execute(args []string) (err error) {
 	var remainingArgs []string
 	dashDashSeen := false
 	for i := 0; i < len(args); i++ {
@@ -75,14 +82,14 @@ func (c *Simple) Execute(args []string) error {
 				if hasValue {
 					b, err := strconv.ParseBool(value)
 					if err != nil {
-						return fmt.Errorf("invalid boolean value for flag %s: %s", name, value)
+						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
 					}
 					c.fail = b
 				} else {
 					c.fail = true
 				}
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -100,12 +107,25 @@ func (c *Simple) Execute(args []string) error {
 					c.fail = true
 				}
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {
 			remainingArgs = append(remainingArgs, args[i:]...)
 			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
 		}
 	}
 
@@ -115,9 +135,17 @@ func (c *Simple) Execute(args []string) error {
 		}
 	}
 
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
+
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
-			return fmt.Errorf("simple failed: %w", err)
+			return err
 		}
 	} else {
 		c.Usage()
@@ -133,6 +161,7 @@ func (c *RootCmd) NewSimple() *Simple {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 
 	set.BoolVar(&v.fail, "fail", false, "Make the command fail")
 	set.BoolVar(&v.fail, "f", false, "Make the command fail")
@@ -142,16 +171,20 @@ func (c *RootCmd) NewSimple() *Simple {
 
 		err := returns.SimpleError(c.fail)
 		if err != nil {
+			var exitCode *cmd.ErrExitCode
+			if errors.As(err, &exitCode) {
+				return err
+			}
 			if errors.Is(err, cmd.ErrPrintHelp) {
 				c.Usage()
 				return nil
 			}
 			if errors.Is(err, cmd.ErrHelp) {
-				fmt.Fprintf(os.Stderr, "Use '%s help' for more information.\n", os.Args[0])
+				fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
 				return nil
 			}
-			if e, ok := err.(*cmd.ErrExitCode); ok {
-				return e
+			if errors.Is(err, cmd.ErrUsage) {
+				return err
 			}
 			return fmt.Errorf("simple failed: %w", err)
 		}

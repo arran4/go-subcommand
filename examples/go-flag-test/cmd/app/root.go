@@ -25,6 +25,16 @@ var generatedOpenWriter = func(name string) (io.WriteCloser, error) {
 	return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0666)
 }
 
+type nopWriteCloser struct {
+	io.Writer
+}
+
+func (nopWriteCloser) Close() error { return nil }
+
+func toWriteCloser(w io.Writer) io.WriteCloser {
+	return nopWriteCloser{w}
+}
+
 type Cmd interface {
 	Execute(args []string) error
 	Usage()
@@ -80,6 +90,9 @@ type RootCmd struct {
 	Version       string
 	Commit        string
 	Date          string
+	Stdin         io.Reader
+	Stdout        io.Writer
+	Stderr        io.Writer
 	in            io.Reader
 	out           io.Writer
 	verbose       bool
@@ -92,17 +105,54 @@ type RootCmd struct {
 	CommandAction func(c *RootCmd) error
 }
 
+func (c *RootCmd) outputStdout() io.Writer {
+	if c != nil && c.Stdout != nil {
+		return c.Stdout
+	}
+	return os.Stdout
+}
+
+func (c *RootCmd) outputStderr() io.Writer {
+	if c != nil && c.Stderr != nil {
+		return c.Stderr
+	}
+	return os.Stderr
+}
+
+func (c *RootCmd) inputStdin() io.Reader {
+	if c != nil && c.Stdin != nil {
+		return c.Stdin
+	}
+	return os.Stdin
+}
+
+type CommandIO struct {
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+}
+
+type RootOptions struct {
+	IO CommandIO
+}
+
 func (c *RootCmd) Usage() {
-	err := executeUsage(os.Stderr, "app_usage.txt", UsageDataRootCmd{c, false})
+	err := executeUsage(c.outputStderr(), "app_usage.txt", UsageDataRootCmd{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
+func (c *RootCmd) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *RootCmd) commandPath() string { return "app" }
+
 func (c *RootCmd) UsageRecursive() {
-	err := executeUsage(os.Stderr, "app_usage.txt", UsageDataRootCmd{c, true})
+	err := executeUsage(c.outputStderr(), "app_usage.txt", UsageDataRootCmd{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
@@ -111,14 +161,24 @@ type UsageDataRootCmd struct {
 	Recursive bool
 }
 
+// NewRoot retains the default no-options constructor contract. Call
+// NewRootWithOptions when supplying invocation streams or options.
 func NewRoot(name, version, commit, date string) (*RootCmd, error) {
+	return NewRootWithOptions(name, version, commit, date, RootOptions{})
+}
+
+func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*RootCmd, error) {
 	c := &RootCmd{
 		FlagSet:  flag.NewFlagSet(name, flag.ExitOnError),
 		Commands: make(map[string]func() Cmd),
 		Version:  version,
 		Commit:   commit,
 		Date:     date,
+		Stdin:    opts.IO.Stdin,
+		Stdout:   opts.IO.Stdout,
+		Stderr:   opts.IO.Stderr,
 	}
+	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 
 	c.Func("in", "Input source", func(s string) error {
@@ -151,22 +211,24 @@ func NewRoot(name, version, commit, date string) (*RootCmd, error) {
 
 	c.StringVar(&c.name, "name", "", "TODO: Add usage text")
 
-	c.Var((*StringSlice)(&c.args), "args", "(positional: true)")
-
 	c.CommandAction = func(c *RootCmd) error {
 
-		err := myapp.App(c.in, c.out, c.verbose, c.a, c.b, c.c, c.pointerInt, c.name, c.args)
+		err := myapp.App(c.in, c.out, c.verbose, c.a, c.b, c.c, c.pointerInt, c.name, c.args...)
 		if err != nil {
+			var exitCode *cmd.ErrExitCode
+			if errors.As(err, &exitCode) {
+				return err
+			}
 			if errors.Is(err, cmd.ErrPrintHelp) {
 				c.Usage()
 				return nil
 			}
 			if errors.Is(err, cmd.ErrHelp) {
-				fmt.Fprintf(os.Stderr, "Use '%s help' for more information.\n", os.Args[0])
+				fmt.Fprintf(c.outputStderr(), "Use '%s help' for more information.\n", os.Args[0])
 				return nil
 			}
-			if e, ok := err.(*cmd.ErrExitCode); ok {
-				return e
+			if errors.Is(err, cmd.ErrUsage) {
+				return err
 			}
 			return fmt.Errorf("app failed: %w", err)
 		}
@@ -181,7 +243,29 @@ func NewRoot(name, version, commit, date string) (*RootCmd, error) {
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
-				if slices.Contains(args, "-deep") {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := c.Commands[target[0]]; ok && target[0] != "help" && target[0] != "usage" && target[0] != "version" {
+						nextArgs := append([]string{"help"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					c.Usage()
+					return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
 					c.UsageRecursive()
 					return nil
 				}
@@ -194,7 +278,29 @@ func NewRoot(name, version, commit, date string) (*RootCmd, error) {
 	c.Commands["usage"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
-				if slices.Contains(args, "-deep") {
+				deep := slices.Contains(args, "-deep")
+				var target []string
+				for _, arg := range args {
+					if arg == "-deep" {
+						continue
+					}
+					if arg == "-h" || arg == "--help" {
+						continue
+					}
+					target = append(target, arg)
+				}
+				if len(target) > 0 {
+					if sub, ok := c.Commands[target[0]]; ok && target[0] != "help" && target[0] != "usage" && target[0] != "version" {
+						nextArgs := append([]string{"usage"}, target[1:]...)
+						if deep {
+							nextArgs = append(nextArgs, "-deep")
+						}
+						return sub().Execute(nextArgs)
+					}
+					c.Usage()
+					return c.usageError(cmd.UsageUnknownCommand, "", nil, "unknown command: %s", target[0])
+				}
+				if deep {
 					c.UsageRecursive()
 					return nil
 				}
@@ -207,11 +313,11 @@ func NewRoot(name, version, commit, date string) (*RootCmd, error) {
 	c.Commands["version"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
-				fmt.Printf("Version: %s\nCommit: %s\nDate: %s\n", c.Version, c.Commit, c.Date)
+				fmt.Fprintf(c.outputStdout(), "Version: %s\nCommit: %s\nDate: %s\n", c.Version, c.Commit, c.Date)
 				return nil
 			},
 			UsageFunc: func() {
-				fmt.Fprintf(os.Stderr, "Usage: %s version\n", os.Args[0])
+				fmt.Fprintf(c.outputStderr(), "Usage: %s version\n", os.Args[0])
 			},
 		}
 	}
@@ -227,46 +333,55 @@ func (c *RootCmd) Execute(args []string) (err error) {
 			}
 		}
 	}()
+	var stagedIO []func() error
 	var remainingArgs []string
 	dashDashSeen := false
 
 	c.FlagSet = flag.NewFlagSet(c.FlagSet.Name(), flag.ContinueOnError)
+	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 	seenFlags := make(map[string]bool)
 
 	// Create a local flagset so it doesn't ExitOnError or panic
 	fs := flag.NewFlagSet(c.FlagSet.Name(), flag.ContinueOnError)
+	fs.SetOutput(c.outputStderr())
 	fs.Usage = c.Usage
 
-	fs.Var(goFlagCustom(func(s string) error {
-		value := s
-		if value == "-" {
-			c.in = os.Stdin
-		} else {
-			f, err := generatedOpenReader(value)
-			if err != nil {
-				return err
+	fs.Var(goFlagIO(func(s string) error {
+		val := s
+		stagedIO = append(stagedIO, func() error {
+			if val == "-" {
+				c.in = c.inputStdin()
+			} else {
+				f, err := generatedOpenReader(val)
+				if err != nil {
+					return err
+				}
+				cleanups = append(cleanups, f.Close)
+				c.in = f
 			}
-			cleanups = append(cleanups, f.Close)
-			c.in = f
-		}
+			return nil
+		})
 		return nil
-	}, false), "in", "Input source")
+	}), "in", "Input source")
 
-	fs.Var(goFlagCustom(func(s string) error {
-		value := s
-		if value == "-" {
-			c.out = os.Stdout
-		} else {
-			f, err := generatedOpenWriter(value)
-			if err != nil {
-				return err
+	fs.Var(goFlagIO(func(s string) error {
+		val := s
+		stagedIO = append(stagedIO, func() error {
+			if val == "-" {
+				c.out = c.outputStdout()
+			} else {
+				f, err := generatedOpenWriter(val)
+				if err != nil {
+					return err
+				}
+				cleanups = append(cleanups, f.Close)
+				c.out = f
 			}
-			cleanups = append(cleanups, f.Close)
-			c.out = f
-		}
+			return nil
+		})
 		return nil
-	}, false), "out", "Output target")
+	}), "out", "Output target")
 
 	fs.BoolVar(&c.verbose, "verbose", c.verbose, "Verbose")
 
@@ -287,9 +402,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
 
 	fs.StringVar(&c.name, "name", c.name, "")
 
-	fs.Var((*StringSlice)(&c.args), "args", "(positional: true)")
-
-	err = fs.Parse(args)
+	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath())
 	if err != nil {
 		if err == flag.ErrHelp {
 			return nil
@@ -311,46 +424,46 @@ func (c *RootCmd) Execute(args []string) (err error) {
 		}
 	})
 
-	remainingArgs = fs.Args()
-
-	// A proper scan handles values attached vs detached and booleans safely to determine exact boundaries
-	parsedArgsCount := len(args) - len(remainingArgs)
-	if parsedArgsCount > 0 && args[parsedArgsCount-1] == "--" {
-		// Verify if it was consumed as a value by the preceding flag
-		wasValue := false
-		if parsedArgsCount >= 2 {
-			prevArg := args[parsedArgsCount-2]
-			if len(prevArg) > 0 && prevArg[0] == '-' {
-				prevName := prevArg[1:]
-				if len(prevName) > 0 && prevName[0] == '-' {
-					prevName = prevName[1:]
-				}
-				eqIdx := -1
-				for i, c := range prevName {
-					if c == '=' {
-						eqIdx = i
-						break
-					}
-				}
-				if eqIdx == -1 {
-					f := fs.Lookup(prevName)
-					if f != nil {
-						if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
-							wasValue = true
-						}
-					}
-				}
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage" || remainingArgs[0] == "version")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
 			}
 		}
-		if !wasValue {
-			dashDashSeen = true
+	}
+
+	if !dashDashSeen && len(remainingArgs) > 0 {
+		if cmd, ok := c.Commands[remainingArgs[0]]; ok {
+			return cmd().Execute(remainingArgs[1:])
 		}
-	} else if parsedArgsCount < len(args) && args[parsedArgsCount] == "--" {
-		// we didn't consume it.
+	}
+
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	// Handle vararg args
+	{
+		varArgStart := 0
+		if varArgStart > len(remainingArgs) {
+			varArgStart = len(remainingArgs)
+		}
+		varArgs := remainingArgs[varArgStart:]
+		c.args = varArgs
+	}
+	for _, fn := range stagedIO {
+		if err := fn(); err != nil {
+			return err
+		}
 	}
 	if !seenFlags["in"] {
 		if "-" == "-" {
-			c.in = os.Stdin
+			c.in = c.inputStdin()
 		} else {
 			f, err := generatedOpenReader("-")
 			if err != nil {
@@ -362,7 +475,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	}
 	if !seenFlags["out"] {
 		if "-" == "-" {
-			c.out = os.Stdout
+			c.out = c.outputStdout()
 		} else {
 			f, err := generatedOpenWriter("-")
 			if err != nil {
@@ -374,13 +487,7 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	}
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
-			return fmt.Errorf("app failed: %w", err)
-		}
-	}
-
-	if !dashDashSeen && len(remainingArgs) > 0 {
-		if cmd, ok := c.Commands[remainingArgs[0]]; ok {
-			return cmd().Execute(remainingArgs[1:])
+			return err
 		}
 	}
 	return nil

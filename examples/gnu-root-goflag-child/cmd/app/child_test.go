@@ -25,8 +25,6 @@ func TestChild_Execute(t *testing.T) {
 	args = append(args, "--go-flag")
 	args = append(args, "test")
 	args = append(args, "-b")
-	args = append(args, "--args")
-	args = append(args, "test")
 
 	err := cmd.Execute(args)
 	if err != nil {

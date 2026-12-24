@@ -11,18 +11,15 @@ Go Subcommand (`gosubc`) generates subcommand code for command-line interfaces (
 - **Zero Dependencies:** The generated code is self-contained and doesn't require any external libraries.
 - **Automatic Code Generation:** `gosubc` parses your Go files and generates a complete, ready-to-use CLI.
 
-## Installation
+## Regeneration
 
-`gosubc` is a standalone tool and should not be added as a dependency in your `go.mod`. Install it using:
+Run `go generate .` from the package containing the project-owned directive. For modules that register gosubc as a Go tool, the directive can run `go tool gosubc generate` with the project's existing options. Follow the repository's pinned command if it uses separate tooling.
 
-```bash
-go install github.com/arran4/go-subcommand/cmd/gosubc@latest
-```
 
 ## How it works
 
 1.  **Define Your Commands**: Create a Go file and define a function that will serve as your command. Add a comment above the function.
-2.  **Generate**: Run `gosubc generate` (or via `go generate`).
+2.  **Generate**: Use the project-owned command above.
 3.  **Result**: `gosubc` creates a `cmd/<app-name>` directory containing the generated CLI code.
 
 ## Comment Syntax

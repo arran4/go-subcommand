@@ -2,8 +2,4 @@
 Usage: basic1 <subcommand>
 
 Subcommands:
-{{if .Recursive}}
-    example1
-{{else}}
-    example1
-{{end}}
+    {{formatHelpRow 8 "example1" "Does nothing practical."}}

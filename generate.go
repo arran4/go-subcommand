@@ -402,11 +402,21 @@ func cleanGeneratedFiles(writer FileWriter, dir, manDir string) error {
 
 // GetProvenance constructs the provenance metadata.
 func GetProvenance(replaceTemplates []string, projectProvenance bool, timestamp bool, provVersion string, provCommit string, provDate string) model.Provenance {
+	return getProvenance("", replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate)
+}
+
+func getProvenance(dir string, replaceTemplates []string, projectProvenance bool, timestamp bool, provVersion string, provCommit string, provDate string) model.Provenance {
 	prov := model.Provenance{}
 
 	// Generator build info
 	if info, ok := debug.ReadBuildInfo(); ok {
 		prov.Version = info.Main.Version
+		if replacement := info.Main.Replace; replacement != nil {
+			prov.Version = replacement.Version
+			if prov.Version == "" {
+				prov.Version = "(devel)"
+			}
+		}
 		for _, s := range info.Settings {
 			if s.Key == "vcs.revision" {
 				prov.Commit = s.Value
@@ -427,10 +437,14 @@ func GetProvenance(replaceTemplates []string, projectProvenance bool, timestamp 
 
 	// Target project info
 	if projectProvenance {
-		if out, err := exec.Command("git", "rev-parse", "HEAD").Output(); err == nil {
+		revision := exec.Command("git", "rev-parse", "HEAD")
+		revision.Dir = dir
+		if out, err := revision.Output(); err == nil {
 			prov.ProjectCommit = strings.TrimSpace(string(out))
 		}
-		if out, err := exec.Command("git", "status", "--porcelain").Output(); err == nil {
+		status := exec.Command("git", "status", "--porcelain")
+		status.Dir = dir
+		if out, err := status.Output(); err == nil {
 			outStr := strings.TrimSpace(string(out))
 			if len(outStr) > 0 {
 				prov.ProjectDirty = true
@@ -466,8 +480,10 @@ type GenerateOptions struct {
 	// It must be a valid, non-main Go package identifier.
 	DispatcherPackage string
 	SeparateDispatch  bool
-	// SuppressGoGenerate omits the nested go:generate directive from generated
-	// main.go. Its zero value retains the compatible default of emitting it.
+	// EmitGoGenerate opts in to the legacy nested directive in generated main.go.
+	EmitGoGenerate bool
+	// SuppressGoGenerate disables the legacy directive even when another option
+	// requests it. Generation omits the directive by default.
 	SuppressGoGenerate bool
 	// RegenerationCommand is the project-owned, pinned command described in
 	// generated AGENTS.md. An empty value emits generic safe guidance.
@@ -481,6 +497,7 @@ func extractGenerateOptions(ops []any) GenerateOptions {
 		case GenerateOptions:
 			result.CommandDeclarations = append(result.CommandDeclarations, value.CommandDeclarations...)
 			result.SeparateDispatch = result.SeparateDispatch || value.SeparateDispatch
+			result.EmitGoGenerate = result.EmitGoGenerate || value.EmitGoGenerate
 			if value.CLIParser != "" {
 				result.CLIParser = value.CLIParser
 			}
@@ -497,6 +514,7 @@ func extractGenerateOptions(ops []any) GenerateOptions {
 			if value != nil {
 				result.CommandDeclarations = append(result.CommandDeclarations, value.CommandDeclarations...)
 				result.SeparateDispatch = result.SeparateDispatch || value.SeparateDispatch
+				result.EmitGoGenerate = result.EmitGoGenerate || value.EmitGoGenerate
 			}
 			if value != nil && value.CLIParser != "" {
 				result.CLIParser = value.CLIParser
@@ -697,7 +715,7 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		return err
 	}
 	for _, cmd := range dataModel.Commands {
-		cmd.SuppressGoGenerate = generateOptions.SuppressGoGenerate
+		cmd.SuppressGoGenerate = generateOptions.SuppressGoGenerate || !generateOptions.EmitGoGenerate
 		cmd.RegenerationCommand = generateOptions.RegenerationCommand
 	}
 
@@ -709,7 +727,7 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 	if err := validateGeneratedGoVersion(dataModel.GoVersion); err != nil {
 		return err
 	}
-	prov := GetProvenance(replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate)
+	prov := getProvenance(dir, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate)
 	dataModel.Provenance = &prov
 
 	collector := NewCollectingFileWriter()
@@ -1999,8 +2017,8 @@ func GenerateCLI(dir string, manDir string, parserName string, cliParser string,
 // GenerateCLICommand generates code using the compatible command API.
 func GenerateCLICommand(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, provVersion string, provCommit string, provDate string) error {
 	return generateCLIWithOptions(dir, manDir, parserName, paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, GenerateOptions{
-		CLIParser:          cliParser,
-		SuppressGoGenerate: !emitGoGenerate,
+		CLIParser:      cliParser,
+		EmitGoGenerate: emitGoGenerate,
 	})
 }
 
@@ -2028,7 +2046,7 @@ func GenerateCLICommand(dir string, manDir string, parserName string, cliParser 
 //	replaceTemplates:	--replace-template			Replace templates. Formats: <alias>=<file>, <folder>, <txtar>.
 //	projectProvenance: --project-provenance, --project (default: true) Include target Git metadata in provenance
 //	timestamp:         --timestamp (default: true) Include timestamp in provenance
-//	emitGoGenerate:    --emit-go-generate (default: true) Emit nested //go:generate directive in generated main.go
+//	emitGoGenerate:    --emit-go-generate (default: false) Emit the legacy nested //go:generate directive in generated main.go
 //	regenerationCommand: --regenerate-command (default: "") Project pinned regeneration command for generated AGENTS.md
 //	provVersion:       --prov-version    (default: "") Overwrite provenance version
 //	provCommit:        --prov-commit     (default: "") Overwrite provenance commit
@@ -2036,7 +2054,7 @@ func GenerateCLICommand(dir string, manDir string, parserName string, cliParser 
 func GenerateCLICommandWithGuidance(dir string, manDir string, parserName string, cliParser string, paths []string, recursive bool, force bool, clean bool, replaceTemplates []string, projectProvenance bool, timestamp bool, emitGoGenerate bool, regenerationCommand string, provVersion string, provCommit string, provDate string) error {
 	return generateCLIWithOptions(dir, manDir, parserName, paths, recursive, force, clean, replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate, GenerateOptions{
 		CLIParser:           cliParser,
-		SuppressGoGenerate:  !emitGoGenerate,
+		EmitGoGenerate:      emitGoGenerate,
 		RegenerationCommand: regenerationCommand,
 	})
 }
@@ -2101,7 +2119,7 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 		SeparateDispatch:    values.separateDispatch,
 		DispatcherPackage:   values.dispatcherPackage,
 		CLIParser:           values.cliParser,
-		SuppressGoGenerate:  !values.emitGoGenerate,
+		EmitGoGenerate:      values.emitGoGenerate,
 		RegenerationCommand: opts.RegenerationCommand,
 	})
 }
@@ -2132,7 +2150,7 @@ func GenerateCLIConfiguredWithOptions(opts GenerateCLIOptions) error {
 //	replaceTemplates:	--replace-template			Replace templates. Formats: <alias>=<file>, <folder>, <txtar>.
 //	projectProvenance: --project-provenance, --project (default: true) Include target Git metadata in provenance
 //	timestamp:         --timestamp (default: true) Include timestamp in provenance
-//	emitGoGenerate:    --emit-go-generate (default: true) Emit nested //go:generate directive in generated main.go
+//	emitGoGenerate:    --emit-go-generate (default: false) Emit the legacy nested //go:generate directive in generated main.go
 //	provVersion:       --prov-version    (default: "") Overwrite provenance version
 //	provCommit:        --prov-commit     (default: "") Overwrite provenance commit
 //	provDate:          --prov-date       (default: "") Overwrite provenance date

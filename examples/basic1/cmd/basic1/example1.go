@@ -5,10 +5,11 @@ package main
 import (
 	"flag"
 	"fmt"
-	"github.com/arran4/go-subcommand/examples/basic1"
-	"os"
 	"slices"
 	"strings"
+
+	"github.com/arran4/go-subcommand/examples/basic1"
+	"github.com/arran4/go-subcommand/examples/basic1/cmd"
 )
 
 var _ Cmd = (*Example1)(nil)
@@ -26,20 +27,26 @@ type UsageDataExample1 struct {
 }
 
 func (c *Example1) Usage() {
-	err := executeUsage(os.Stderr, "example1_usage.txt", UsageDataExample1{c, false})
+	err := executeUsage(c.outputStderr(), "example1_usage.txt", UsageDataExample1{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
+
+func (c *Example1) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Example1) commandPath() string { return "basic1 example1" }
 
 func (c *Example1) UsageRecursive() {
-	err := executeUsage(os.Stderr, "example1_usage.txt", UsageDataExample1{c, true})
+	err := executeUsage(c.outputStderr(), "example1_usage.txt", UsageDataExample1{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
-func (c *Example1) Execute(args []string) error {
+func (c *Example1) Execute(args []string) (err error) {
 	var remainingArgs []string
 	dashDashSeen := false
 	for i := 0; i < len(args); i++ {
@@ -67,7 +74,7 @@ func (c *Example1) Execute(args []string) error {
 			_ = hasValue
 			switch name {
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -80,12 +87,25 @@ func (c *Example1) Execute(args []string) error {
 				}
 				found := false
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {
 			remainingArgs = append(remainingArgs, args[i:]...)
 			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
 		}
 	}
 
@@ -95,9 +115,17 @@ func (c *Example1) Execute(args []string) error {
 		}
 	}
 
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
+
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
-			return fmt.Errorf("example1 failed: %w", err)
+			return err
 		}
 	} else {
 		c.Usage()
@@ -113,6 +141,7 @@ func (c *RootCmd) NewExample1() *Example1 {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
 	v.CommandAction = func(c *Example1) error {

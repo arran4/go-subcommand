@@ -424,7 +424,7 @@ func (c *RootCmd) NewGenerate() *Generate {
 
 	set.BoolVar(&v.timestamp, "timestamp", true, "Include timestamp in provenance")
 
-	set.BoolVar(&v.emitGoGenerate, "emit-go-generate", true, "Emit nested //go:generate directive in generated main.go")
+	set.BoolVar(&v.emitGoGenerate, "emit-go-generate", false, "Emit the legacy nested //go:generate directive in generated main.go")
 
 	set.StringVar(&v.regenerationCommand, "regenerate-command", "", "Project pinned regeneration command for generated AGENTS.md")
 

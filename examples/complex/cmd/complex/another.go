@@ -5,11 +5,12 @@ package main
 import (
 	"flag"
 	"fmt"
-	"github.com/arran4/go-subcommand/examples/complex"
-	"os"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/arran4/go-subcommand/examples/complex"
+	"github.com/arran4/go-subcommand/examples/complex/cmd"
 )
 
 var _ Cmd = (*Another)(nil)
@@ -28,20 +29,26 @@ type UsageDataAnother struct {
 }
 
 func (c *Another) Usage() {
-	err := executeUsage(os.Stderr, "another_usage.txt", UsageDataAnother{c, false})
+	err := executeUsage(c.outputStderr(), "another_usage.txt", UsageDataAnother{c, false})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
+
+func (c *Another) usageError(kind cmd.UsageErrorKind, flag string, cause error, format string, args ...any) error {
+	return newUsageError(c.commandPath(), kind, flag, cause, format, args...)
+}
+
+func (c *Another) commandPath() string { return "complex another" }
 
 func (c *Another) UsageRecursive() {
-	err := executeUsage(os.Stderr, "another_usage.txt", UsageDataAnother{c, true})
+	err := executeUsage(c.outputStderr(), "another_usage.txt", UsageDataAnother{c, true})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error generating usage: %s\n", err)
+		fmt.Fprintf(c.outputStderr(), "Error generating usage: %s\n", err)
 	}
 }
 
-func (c *Another) Execute(args []string) error {
+func (c *Another) Execute(args []string) (err error) {
 	var remainingArgs []string
 	dashDashSeen := false
 	for i := 0; i < len(args); i++ {
@@ -75,16 +82,16 @@ func (c *Another) Execute(args []string) error {
 						value = args[i+1]
 						i++
 					} else {
-						return fmt.Errorf("flag %s requires a value", name)
+						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
 					}
 				}
 				v, err := time.ParseDuration(value)
 				if err != nil {
-					return fmt.Errorf("invalid duration value for flag %s: %s", name, value)
+					return c.usageError(cmd.UsageInvalidValue, name, err, "invalid duration value for flag %s: %s", name, value)
 				}
 				c.wait = v
 			default:
-				return fmt.Errorf("unknown flag: --%s", name)
+				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}
 		} else if strings.HasPrefix(arg, "-") && arg != "-" {
 			// Short flags
@@ -114,22 +121,35 @@ func (c *Another) Execute(args []string) error {
 							value = args[i+1]
 							i++
 						} else {
-							return fmt.Errorf("flag -%s requires a value", char)
+							return c.usageError(cmd.UsageMissingFlagValue, char, nil, "flag -%s requires a value", char)
 						}
 					}
 					v, err := time.ParseDuration(value)
 					if err != nil {
-						return fmt.Errorf("invalid duration value for flag -%s: %s", char, value)
+						return c.usageError(cmd.UsageInvalidValue, char, err, "invalid duration value for flag -%s: %s", char, value)
 					}
 					c.wait = v
 				}
 				if !found {
-					return fmt.Errorf("unknown flag: -%s", char)
+					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
 				}
 			}
 		} else {
 			remainingArgs = append(remainingArgs, args[i:]...)
 			break
+		}
+	}
+
+	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+	if !isHelpRequest && !dashDashSeen {
+		for _, arg := range remainingArgs {
+			if arg == "--" {
+				break
+			}
+			if arg == "-h" || arg == "--help" {
+				isHelpRequest = true
+				break
+			}
 		}
 	}
 
@@ -139,9 +159,17 @@ func (c *Another) Execute(args []string) error {
 		}
 	}
 
+	if isHelpRequest && len(remainingArgs) > 0 {
+		c.Usage()
+		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
+
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
-			return fmt.Errorf("another failed: %w", err)
+			return err
 		}
 	} else {
 		c.Usage()
@@ -157,6 +185,7 @@ func (c *RootCmd) NewAnother() *Another {
 		Flags:       set,
 		SubCommands: make(map[string]func() Cmd),
 	}
+	set.SetOutput(v.outputStderr())
 
 	if d, err := time.ParseDuration("1s"); err == nil {
 		set.DurationVar(&v.wait, "wait", d, "How long to wait")

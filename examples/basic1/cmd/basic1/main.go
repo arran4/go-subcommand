@@ -2,36 +2,15 @@
 
 package main
 
-//go:generate sh -c "command -v gosubc >/dev/null 2>&1 && gosubc generate || go run github.com/arran4/go-subcommand/cmd/gosubc generate"
+import "os"
 
-import (
-	"fmt"
-	"os"
-
-	"github.com/arran4/go-subcommand/examples/basic1/cmd"
-)
-
+// Provenance
 var (
-	version = "dev"
-	commit  = "none"
-	date    = "unknown"
+	GeneratorVersion = "(devel)"
+	GeneratedAt      = ""
+	ProjectCommit    = ""
 )
 
 func main() {
-	root, err := NewRoot("basic1", version, commit, date)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
-
-	if err := root.Execute(os.Args[1:]); err != nil {
-		if e, ok := err.(*cmd.ErrExitCode); ok {
-			if e.Err != nil {
-				fmt.Fprintf(os.Stderr, "Error: %v\n", e.Err)
-			}
-			os.Exit(e.Code)
-		}
-		fmt.Fprintf(os.Stderr, "Error: %v\n", err)
-		os.Exit(1)
-	}
+	os.Exit(generatedRun(os.Args[1:], os.Stderr))
 }

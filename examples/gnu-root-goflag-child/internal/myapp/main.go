@@ -9,8 +9,7 @@ import "fmt"
 //	longFlag: --long (default: "test") Long GNU value
 //	dir: --dir Parent directory
 //	sameDir: --same-dir Parent shared directory
-//	args: (positional: true)
-func Root(gnuFlag bool, longFlag, dir, sameDir string, args []string) error {
+func Root(gnuFlag bool, longFlag, dir, sameDir string, _ ...string) error {
 	fmt.Println("Root gnuFlag=", gnuFlag, " longFlag=", longFlag)
 	return nil
 }
@@ -23,8 +22,8 @@ func Root(gnuFlag bool, longFlag, dir, sameDir string, args []string) error {
 //	sameDir: --same-dir (from parent)
 //	goFlag: -go-flag (default: "flag") Go-flag value
 //	boolFlag: -b (default: false) Enable child flag
-//	args: (positional: true)
-func Child(d, sameDir, goFlag string, boolFlag bool, args []string) error {
+//	args: ... Child positional arguments
+func Child(d, sameDir, goFlag string, boolFlag bool, args ...string) error {
 	fmt.Println("Child dir=", d, " sameDir=", sameDir, " goFlag=", goFlag, " boolFlag=", boolFlag)
 	for _, arg := range args {
 		fmt.Println("arg=" + arg)

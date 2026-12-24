@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-//go:generate sh -c "command -v gosubc >/dev/null 2>&1 && gosubc generate --clean || go run github.com/arran4/go-subcommand/cmd/gosubc generate --clean"
+//go:generate go -C ../.. run ./cmd/gosubc generate --dir examples/complex --clean --project-provenance=false --timestamp=false --prov-version "(devel)"
 
 // TopLevel is a subcommand `complex toplevel` -- A top level command
 //
