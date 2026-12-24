@@ -17,10 +17,22 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
       - uses: goreleaser/goreleaser-action@v7
         with:
           version: '~> v2'
-          args: check
+          args: release --snapshot --clean --skip=docker
+      - name: Verify Windows snapshot archives
+        run: |
+          set -euo pipefail
+          for arch in amd64 arm64; do
+            archive=(dist/gosubc_*_windows_${arch}.zip)
+            test "${#archive[@]}" -eq 1
+            unzip -Z1 "${archive[0]}" | grep -Fx gosubc.exe
+          done
       - uses: arran4/pull-packager@latest
         with:
           mode: release
@@ -33,6 +45,7 @@ jobs:
           jq -e '.files | any(.target == "cask" and .path == "Casks/gosubc.rb")' candidate/pull-packager-index.json
           jq -e '.files | any(.target == "ebuild" and .path == "dev-util/gosubc-bin/gosubc-bin-0.0.37.ebuild")' candidate/pull-packager-index.json
           grep -F 'dobin "gosubc"' candidate/gosubc-bin-0.0.37.ebuild
+          grep -F 'dodoc "LICENSE"' candidate/gosubc-bin-0.0.37.ebuild
       - uses: actions/upload-artifact@v4
         with:
           name: package-candidate
