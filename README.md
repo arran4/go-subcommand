@@ -1138,14 +1138,15 @@ is configured. When switching layouts or package names, use the existing broad
 cleanup of generated output directories:
 
 ```sh
-gosubc generate --clean --force --separate-dispatch
+gosubc generate --clean --separate-dispatch
 # To return to ordinary generation:
-gosubc generate --clean --force --separate-dispatch=false
+gosubc generate --clean --separate-dispatch=false
 ```
 
 Keep handwritten extensions outside generated directories where practical.
-Cleanup retains handwritten files; `--force` allows extra files in output
-directories. Other generated files in those directories can be removed by cleanup.
+Cleanup retains handwritten siblings. Use `--force` only to deliberately replace
+a handwritten file at a generated output path. Other generated files in those
+directories can be removed by cleanup.
 
 Both modes generate root and subcommand tests. Separated tests use test-only
 structural receivers to check routing, invocation and parsed values, plus help,
