@@ -18,7 +18,7 @@ func newUsageError(path string, kind cmd.UsageErrorKind, flag string, cause erro
 
 // parseGoFlags retains flag.FlagSet's grammar and value implementations while
 // classifying failures at their source, before human-readable messages exist.
-func parseGoFlags(fs *flag.FlagSet, args []string, path string) ([]string, bool, error) {
+func parseGoFlags(fs *flag.FlagSet, args []string, path string{{if .LegacyBooleanTree}}, legacy map[string]bool, children map[string]func() Cmd{{end}}) ([]string, bool, error) {
 	for len(args) > 0 {
 		arg := args[0]
 		if len(arg) < 2 || arg[0] != '-' { return args, false, nil }
@@ -43,6 +43,17 @@ func parseGoFlags(fs *flag.FlagSet, args []string, path string) ([]string, bool,
 		}
 		boolean, isBoolean := f.Value.(interface{ IsBoolFlag() bool })
 		isBoolean = isBoolean && boolean.IsBoolFlag()
+		{{- if .LegacyBooleanTree }}
+		if isBoolean && legacy[name] {
+			if hasValue {
+				if normalized, ok := legacyBooleanLiteral(value); ok { value = normalized }
+			} else if len(args) > 0 && children[args[0]] == nil {
+				if normalized, ok := legacyBooleanLiteral(args[0]); ok {
+					value, hasValue, args = normalized, true, args[1:]
+				}
+			}
+		}
+		{{- end }}
 		if isBoolean && !hasValue {
 			value = "true"
 		} else if !hasValue {
@@ -62,6 +73,19 @@ func parseGoFlags(fs *flag.FlagSet, args []string, path string) ([]string, bool,
 	}
 	return nil, false, nil
 }
+
+{{- if .LegacyBooleanTree }}
+func legacyBooleanLiteral(s string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "true", "t", "1", "yes", "on":
+		return "true", true
+	case "false", "f", "0", "no", "off":
+		return "false", true
+	default:
+		return "", false
+	}
+}
+{{- end }}
 
 {{ template "flag_helper_types" . }}
 

@@ -106,11 +106,11 @@ func TestRuntimeRequirements(t *testing.T) {
 	if rootCalls != 0 {
 		t.Fatalf("built-in commands called root action %d times", rootCalls)
 	}
-	if err := rootOnly.Execute([]string{"--config", "config.yml", "--", "parent"}); err != nil {
-		t.Fatal(err)
+	if err := rootOnly.Execute([]string{"--config", "config.yml", "--", "parent"}); err == nil {
+		t.Fatal("undeclared operand after -- must be rejected")
 	}
-	if rootCalls != 1 {
-		t.Fatalf("-- should preserve root positional semantics; root calls = %d", rootCalls)
+	if rootCalls != 0 {
+		t.Fatalf("invalid operand invoked root action %d times", rootCalls)
 	}
 }
 

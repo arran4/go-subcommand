@@ -125,6 +125,16 @@
 	{{- end }}
 
 	{{- range $params }}
+		{{- if and .IsPositional (not .Inherited) .IsVarArg (gt .VarArgMax 0) }}
+			{{- $start := $posArgs }}
+			{{- if .PositionalArgIndex }}{{- $start = .PositionalArgIndex | add -1 }}{{- end }}
+	if len(remainingArgs) > {{add $start .VarArgMax}} {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most {{.VarArgMax}} arguments for {{.Name}}, got %d", len(remainingArgs)-{{$start}})
+	}
+		{{- end }}
+	{{- end }}
+
+	{{- range $params }}
 		{{- if and .IsPositional (not .Inherited) }}
 			{{- if .IsVarArg }}
 	// Handle vararg {{.Name}}
@@ -137,11 +147,6 @@
 		{{- if gt .VarArgMin 0}}
 		if len(varArgs) < {{.VarArgMin}} {
 			return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least {{.VarArgMin}} arguments for {{.Name}}, got %d", len(varArgs))
-		}
-		{{- end }}
-		{{- if gt .VarArgMax 0}}
-		if len(varArgs) > {{.VarArgMax}} {
-			return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most {{.VarArgMax}} arguments for {{.Name}}, got %d", len(varArgs))
 		}
 		{{- end }}
 		{{- if and .IsString (not .HasCustomParser) }}
@@ -931,3 +936,12 @@ func (s *DurationPointerSlice) Set(value string) error {
 	return nil
 }
 {{- end -}}
+
+
+{{- define "strict_positionals" -}}
+{{- if ge .PositionalCapacity 0 }}
+	if len(remainingArgs) > {{.PositionalCapacity}} {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most {{.PositionalCapacity}} positional arguments, got %d", len(remainingArgs))
+	}
+{{- end }}
+{{- end }}

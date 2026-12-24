@@ -165,7 +165,8 @@ func report(enabled bool, count int, label string, seen map[string]bool) {
       "--",
       "--enabled=false"
     ],
-    "stdout": "enabled=true count=7 label=\"configured\" seen={}\n"
+    "status": 1,
+    "ErrorContains": "expected at most 0 positional"
   },
   {
     "args": [
@@ -430,6 +431,9 @@ func (c *Child) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
 	}
 
 	c.seen = seenFlags
