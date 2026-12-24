@@ -80,7 +80,6 @@ type RootCmd struct {
 	longFlag      string
 	dir           string
 	sameDir       string
-	args          []string
 	CommandAction func(c *RootCmd) error
 }
 
@@ -168,11 +167,9 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 
 	c.StringVar(&c.sameDir, "same-dir", "", "Parent shared directory")
 
-	c.Var((*StringSlice)(&c.args), "args", "(positional: true)")
-
 	c.CommandAction = func(c *RootCmd) error {
 
-		err := myapp.Root(c.gnuFlag, c.longFlag, c.dir, c.sameDir, c.args)
+		err := myapp.Root(c.gnuFlag, c.longFlag, c.dir, c.sameDir)
 		if err != nil {
 			var exitCode *cmd.ErrExitCode
 			if errors.As(err, &exitCode) {
@@ -354,17 +351,6 @@ func (c *RootCmd) Execute(args []string) (err error) {
 					}
 				}
 				c.sameDir = value
-
-			case "args":
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.args = append(c.args, value)
 			default:
 				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
 			}

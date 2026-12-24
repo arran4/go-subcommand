@@ -12,4 +12,3 @@ Flags:
     {{formatFlagRow 19 19 "--long string" "(default: \"test\")" "Long GNU value"}}
     {{formatFlagRow 19 19 "--dir string" "" "Parent directory"}}
     {{formatFlagRow 19 19 "--same-dir string" "" "Parent shared directory"}}
-    {{formatFlagRow 19 19 "--args []string" "" "(positional: true)"}}

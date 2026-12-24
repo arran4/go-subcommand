@@ -26,8 +26,6 @@ func TestRoot_Execute(t *testing.T) {
 	args = append(args, "test")
 	args = append(args, "--same-dir")
 	args = append(args, "test")
-	args = append(args, "--args")
-	args = append(args, "test")
 
 	err = cmd.Execute(args)
 	if err != nil {

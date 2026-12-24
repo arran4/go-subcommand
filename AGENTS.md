@@ -1,73 +1,19 @@
-# Agent Instructions
+# Agent instructions
 
-## Documentation contract
+## Documentation
 
-* Keep README and relevant Hugo user-facing pages under `docs/content/docs/` updated for every user-visible feature. Include **Since version:** for introduced or changed capabilities, verified against release tags; mark unreleased until a tag actually exists. Do not guess historical first versions (use `supported by vX` when only availability is known).
-* Provide full copyable annotated Go/config examples, generation and invocation commands and expected output. If code is omitted, use an unmistakable standalone `...` and link the complete tested source. Avoid empty stubs that imply behavior they do not implement. Document standalone `examples/` modules on the Hugo site and prefer examples derived from real tests/fixtures.
-* Distinguish released functionality from proposals and generator toolchain requirements from the generated application's Go requirements. Verify documentation builds and examples where practical.
+Update README, relevant Hugo pages under `docs/content/docs/`, man pages and compatibility matrix for user-visible changes. Give **Since version:** verified against actual tags (unreleased until tagged; use "supported by vX" if first version unknown). Distinguish proposals, released functionality, and generator vs generated-program Go requirements. Link user-facing articles, tags and normal examples, not engineering history or raw test archives. Ask the maintainer before attributing design motives.
 
-Public user guides should link to user-facing articles, release tags and ordinary examples rather than raw test archives or routine merged issues/PRs. Keep engineering history in the tracker. Ask the maintainer for design rationale before attributing motivations. Maintain the compatibility matrix and update released version labels.
+Provide copyable annotated Go/config, generation/invocation commands and expected output. Any omission must be standalone `...` with a link to complete tested source. Document standalone examples on Hugo; prefer examples grounded in real tests. Verify builds and examples.
 
-## Code Generation & Testing
-* **Keep README.md and txtar tests up to date:** When adding new features, ensure that the `README.md` documentation and `txtar` tests (in `templates/testdata`) are updated to reflect the changes. This helps maintain a comprehensive regression suite and up-to-date documentation.
-* **Embed Large Test Data:** When writing unit tests (e.g., in `issues_test.go` or new test files) that require significant source code strings, put the source code in a file within the `testdata/` directory and use `//go:embed` to load it. This avoids large, messy string literals in test files and potential file system issues.
-* **Avoid Disk I/O in Tests:** Use `testing/fstest.MapFS` and in-memory writers (like `CollectingFileWriter`) for tests instead of reading/writing actual files to the disk. This ensures tests are hermetic and faster. If you need to test file system interactions, mock the file system interface.
-* **Test Filename Matching:** Test files must match the source filename without adding any suffixes (e.g., tests for `foo.go` should be in `foo_test.go`, not `foo_extra_test.go` or `foo_tree_test.go`). This ensures clear organization and predictability.
+## Generator contracts
 
-## Tooling Generation (Bootstrapping)
+- Generated code must not depend on go-subcommand. Regenerate the self-hosted CLI from current sources, not an unpinned release: `go run ./cmd/gosubc generate --clean --project-provenance=false --timestamp=false --prov-version '(devel)'`. Do not edit generated files under `cmd/` directly.
+- Regenerate the standalone examples with `bash .github/scripts/examples.sh generate`; project-owned directives also work via `go generate .` in their own package. Run `bash .github/scripts/examples.sh test` on stable Go and `bash .github/scripts/examples.sh test examples/mixed examples/structural` with independent Go 1.22.12 on PATH.
+- Update regression fixtures in `templates/testdata` for template/features; TXTAR integration layout is `input/` and `expected/`. Preserve typed `model.ParserConfig` and `model.GeneratorConfig` with nested `FuncRef` (ImportPath, PackagePath, CommandPackageName, FunctionName). Template dereferencing guards nullable fields (e.g. `{{if .Parser.Func}}{{if .Parser.Func.FunctionName}}`). Avoid trailing whitespace in generated usage output.
 
-The `gosubc` command line tool (`cmd/gosubc`) is self-hosting: it uses the library features to generate its own command structure.
+## Testing and tooling
 
-*   **Regenerating `gosubc`:**
-    The code in `cmd/gosubc` is generated. To update it and clear existing generated files safely (version-safe), run:
-    ```bash
-    go run ./cmd/gosubc generate --clean --project-provenance=false --timestamp=false --prov-version '(devel)'
-    ```
-    This command runs the *current* CLI code to parse the *current* project sources, clean version-marked generated files, and regenerate the `cmd/gosubc/*.go` files.
+Use `testing/fstest.MapFS` and `CollectingFileWriter` rather than disk I/O; use `//go:embed` for large test fixtures in `testdata/`. Match source filename exactly (`foo_test.go` for `foo.go`).
 
-*   **Generating Examples:**
-    Use the same checkout regeneration as CI to update the checked-in outputs and generate the structural example. Run it with current stable Go on `PATH`:
-    ```bash
-    bash .github/scripts/examples.sh generate
-    ```
-    Examples with project-owned directives can also be regenerated by running `go generate .` inside the example's package.
-
-## Verification
-
-To ensure the integrity of the codebase and generated artifacts, follow these verification steps:
-
-1.  **Run Tests:** Execute the standard Go test suite to verify all packages, including templates and generated code.
-    ```bash
-    go test ./...
-    ```
-
-2.  **Run Linting:** Use `golangci-lint` to check for code style and potential issues. Ensure configuration in `.golangci.yml` excludes `examples` and `testdata` if necessary.
-    ```bash
-    golangci-lint run
-    ```
-
-3.  **Verify Examples:**
-    The examples are standalone modules. Verify them by running tests directly inside each isolated directory:
-    ```bash
-    bash .github/scripts/examples.sh test
-    ```
-    With Go 1.22.12 on `PATH`, test the already generated applications:
-    ```bash
-    bash .github/scripts/examples.sh test examples/mixed examples/structural
-    ```
-
-4.  **Regenerate Tooling (Optional):**
-    If explicit regeneration verification is needed, refer to the **Tooling Generation** section above.
-* `go-subcommand` should never be a dependency of generated code.
-
-## Troubleshooting
-
-*   **golangci-lint Issues:**
-    *   If you encounter issues with `golangci-lint` in CI or locally, focus first on the configuration file (`.golangci.yml`) and then on the Go version.
-    *   **DO NOT** change the `golangci-lint` version or the `golangci-lint-action` version in workflows, even if they appear to be failing. Downgrading or pinning versions is generally discouraged unless directed otherwise.
-    *   Ensure the `.golangci.yml` configuration (if present) is compatible with the version of the linter being used.
-
-* **Parameter Configuration Structures:** Parameter parsing now uses structured fields: `model.ParserConfig` and `model.GeneratorConfig`, which include `Type` constants and a nested pointer `Func` to a `FuncRef` representing `ImportPath`, `PackagePath`, `CommandPackageName`, and `FunctionName`. This replaces the previous string-only implementation. Templates must use `{{if .Parser.Func}}{{if .Parser.Func.FunctionName}}` instead of string lookups.
-* **Testing Extensibility:** Txtar (.txtar) integration tests should be updated to strictly adhere to the expected input layout (`input/`) and expected output layout (`expected/`) to fit within the `e2e_test.go` framework. Ensure new features are tested thoroughly via this integration.
-* **Template Updates:** When modifying templates (such as `cmd.go.gotmpl`, `root.go.gotmpl`, or `common.gotmpl`), use proper nested struct field dereferencing as noted above. Ensure `gotmpl` spaces don't emit trailing whitespace where `usage.txt.gotmpl` verifies it.
-* **Keep Documentation Complete:** Always ensure that documentation is complete and up to date, including the `README.md`, man pages, and any other relevant documentation.
+Run the Go suite and applicable lint checks. Diagnose lint failures through configuration and Go compatibility; do not change or downgrade golangci-lint or its action version without direction.

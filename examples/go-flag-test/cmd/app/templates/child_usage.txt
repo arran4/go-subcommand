@@ -10,9 +10,8 @@ Usage: app [flags...] child [flags...]
     {{formatFlagRow 19 27 "-a" "(default: false)" ""}}
     {{formatFlagRow 19 27 "-b" "(default: false)" ""}}
     {{formatFlagRow 19 27 "-c" "(default: false)" ""}}
-    {{formatFlagRow 19 27 "--pointerInt *int" "(default: nil)" ""}}
+    {{formatFlagRow 19 27 "--pointerInt *int" "(default: <unset>)" ""}}
     {{formatFlagRow 19 27 "--name string" "(default: \"\")" ""}}
-    {{formatFlagRow 19 27 "--args []string" "" "(positional: true)"}}
 
 `child` Flags:
     {{formatFlagRow 19 27 "-v" "(default: false)" ""}}

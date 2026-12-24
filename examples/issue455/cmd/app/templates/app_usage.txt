@@ -3,5 +3,5 @@ Usage: app [flags...]
 
 
 Flags:
-    {{formatFlagRow 18 16 "--in []io.Reader" "(default: nil)" "Input reader; use '-' for stdin"}}
-    {{formatFlagRow 18 16 "-h, --help" "" "Print this help message"}}
+    {{formatFlagRow 18 20 "--in []io.Reader" "(default: <unset>)" "Input reader; use '-' for stdin"}}
+    {{formatFlagRow 18 20 "-h, --help" "" "Print this help message"}}

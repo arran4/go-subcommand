@@ -42,6 +42,26 @@ go run ./cmd/settings --help
 The action prints `label="light" path=""`. Help shows a default for
 `--label` and leaves the default column empty for `--path`.
 
+## Positional arguments
+
+Fixed-arity actions reject surplus positional arguments before acquiring
+providers or calling the action. To intentionally accept and discard surplus
+arguments for one action, declare a blank variadic parameter:
+
+```go
+// Greet is a subcommand `app greet`.
+// Flags:
+//
+//     name: @1 Name
+func Greet(name string, _ ...string) { fmt.Println(name) }
+```
+
+The required name still has to be supplied. The blank variadic is not a flag
+or a value exposed to the action; use a named variadic when the action needs
+the remaining words. A blank `...any` is also valid, while a named `...any`
+retains its mixed-tail behavior. Explicit variadic bounds and unmatched
+captures are unchanged. `--` ends flag parsing, not argument validation.
+
 ## Copyable example
 
 Save the following as `complex.go` in a fresh Go module. This is the action source from [examples/complex](https://github.com/arran4/go-subcommand/tree/v0.0.33/examples/complex), excluding its generation directive.
@@ -120,6 +140,39 @@ Use `(default: ...)` for explicit defaults. Do not assume a variadic declaration
 
 Common types include strings, booleans, integers, floats, durations, pointers, repeated slices, and typed I/O interfaces. For `io.Reader` and `io.Writer`, only `-` borrows the corresponding invocation stream; other values are filenames. See [I/O examples](../examples/#file-and-stream-arguments). GNU is the default CLI parser; [plus/minus](../../advanced/plus-minus-parser/) and Go-flag have distinct token rules.
 
+Generated flag help retains Go type notation (for example, `*string`). An explicit nil pointer, slice or map default is displayed as `(default: <unset>)`, distinct from an explicitly empty string `(default: "")`. This is display only; argument binding and optional-value behavior are unchanged. **Since version:** unreleased.
+
 A final `...any` tail can also bind [mixed typed arguments](../mixed-arguments/).
 
 See [feature versions](../feature-versions/) and the [full syntax reference](https://github.com/arran4/go-subcommand/blob/main/README.md#comment-syntax-guide).
+
+
+### Legacy boolean values (Go flag backend)
+
+**Since version:** unreleased.
+
+For an application migrating from a parser that accepts a boolean value as the
+next word, add `(legacy bool values)` to the corresponding named flag:
+
+```go
+// Run is a subcommand `app run`.
+// CLI-Parser: go-flag
+// Flags:
+//
+//     enabled: (legacy bool values) --enabled Enable the operation
+func Run(enabled *bool) {
+    if enabled != nil { fmt.Println(*enabled) }
+}
+```
+
+`app run --enabled no` prints `false`; `app run -enabled=ON` prints
+`true`; a missing flag leaves `enabled` nil. Bare flags set true.
+The recognized values are true, t, 1, yes, on, false, f, 0, no and off,
+case-insensitively, ignoring surrounding whitespace. A following recognized command name or alias takes
+precedence, while any unrecognized word and `--` retain their usual routing
+or positional meaning. Use `=` if the literal also names a command.
+Repeated bool slices retain occurrences in order.
+
+This annotation is only for named built-in bool, *bool, []bool and []*bool
+flags with the Go flag backend; it is not a replacement for custom conversion
+or the existing optional-value syntax. All unannotated flags remain unchanged.

@@ -69,8 +69,6 @@ func (c *Child) Execute(args []string) (err error) {
 	fs.BoolVar(&c.boolFlag, "boolFlag", c.boolFlag, "Enable child flag")
 	fs.BoolVar(&c.boolFlag, "b", c.boolFlag, "Enable child flag")
 
-	fs.Var((*StringSlice)(&c.args), "args", "(positional: true)")
-
 	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath())
 	if err != nil {
 		if err == flag.ErrHelp {
@@ -102,6 +100,15 @@ func (c *Child) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	// Handle vararg args
+	{
+		varArgStart := 0
+		if varArgStart > len(remainingArgs) {
+			varArgStart = len(remainingArgs)
+		}
+		varArgs := remainingArgs[varArgStart:]
+		c.args = varArgs
+	}
 
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
@@ -126,13 +133,11 @@ func (c *RootCmd) NewChild() *Child {
 	set.StringVar(&v.goFlag, "go-flag", "flag", "Go-flag value")
 
 	set.BoolVar(&v.boolFlag, "b", false, "Enable child flag")
-
-	set.Var((*StringSlice)(&v.args), "args", "(positional: true)")
 	set.Usage = v.Usage
 
 	v.CommandAction = func(c *Child) error {
 
-		err := myapp.Child(c.dir, c.sameDir, c.goFlag, c.boolFlag, c.args)
+		err := myapp.Child(c.dir, c.sameDir, c.goFlag, c.boolFlag, c.args...)
 		if err != nil {
 			var exitCode *cmd.ErrExitCode
 			if errors.As(err, &exitCode) {

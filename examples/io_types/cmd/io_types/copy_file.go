@@ -133,6 +133,9 @@ func (c *CopyFile) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 2 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 2 positional arguments, got %d", len(remainingArgs))
+	}
 	if len(remainingArgs) < 2 {
 		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at least 2 positional arguments, got %d", len(remainingArgs))
 	}

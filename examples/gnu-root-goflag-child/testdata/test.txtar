@@ -5,14 +5,17 @@ stdout 'Root gnuFlag= true  longFlag= testval'
 
 exec test-app child -go-flag value -b childpos
 stdout 'Child dir=   sameDir=   goFlag= value  boolFlag= true'
+stdout 'arg=childpos'
 
 exec test-app child -go-flag=value -b=true childpos
 stdout 'Child dir=   sameDir=   goFlag= value  boolFlag= true'
+stdout 'arg=childpos'
 
 # GNU parent -> Go-flag child: parent-owned values cross the parser boundary.
 exec test-app --dir renamed-value --same-dir same-name-value child -go-flag childFlag -b childArg
 ! stdout 'Root gnuFlag='
 stdout 'Child dir= renamed-value  sameDir= same-name-value  goFlag= childFlag  boolFlag= true'
+stdout 'arg=childArg'
 
 # Child does not register inherited parent flags locally.
 ! exec test-app child --dir child-local
@@ -25,3 +28,4 @@ stderr 'flag provided but not defined: -same-dir'
 exec test-app -g child -go-flag childFlag -b childArg
 ! stdout 'Root gnuFlag='
 stdout 'Child dir=   sameDir=   goFlag= childFlag  boolFlag= true'
+stdout 'arg=childArg'

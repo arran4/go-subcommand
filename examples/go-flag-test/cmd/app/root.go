@@ -211,11 +211,9 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 
 	c.StringVar(&c.name, "name", "", "TODO: Add usage text")
 
-	c.Var((*StringSlice)(&c.args), "args", "(positional: true)")
-
 	c.CommandAction = func(c *RootCmd) error {
 
-		err := myapp.App(c.in, c.out, c.verbose, c.a, c.b, c.c, c.pointerInt, c.name, c.args)
+		err := myapp.App(c.in, c.out, c.verbose, c.a, c.b, c.c, c.pointerInt, c.name, c.args...)
 		if err != nil {
 			var exitCode *cmd.ErrExitCode
 			if errors.As(err, &exitCode) {
@@ -404,8 +402,6 @@ func (c *RootCmd) Execute(args []string) (err error) {
 
 	fs.StringVar(&c.name, "name", c.name, "")
 
-	fs.Var((*StringSlice)(&c.args), "args", "(positional: true)")
-
 	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath())
 	if err != nil {
 		if err == flag.ErrHelp {
@@ -450,6 +446,15 @@ func (c *RootCmd) Execute(args []string) (err error) {
 	if isHelpRequest && len(remainingArgs) > 0 {
 		c.Usage()
 		return nil
+	}
+	// Handle vararg args
+	{
+		varArgStart := 0
+		if varArgStart > len(remainingArgs) {
+			varArgStart = len(remainingArgs)
+		}
+		varArgs := remainingArgs[varArgStart:]
+		c.args = varArgs
 	}
 	for _, fn := range stagedIO {
 		if err := fn(); err != nil {

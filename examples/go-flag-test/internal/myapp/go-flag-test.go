@@ -18,8 +18,8 @@ import (
 //	c: -c (default: false)
 //	pointerInt: -pointerInt (default: nil)
 //	name: -name --name (default: "")
-//	args: (positional: true)
-func App(in io.Reader, out io.Writer, verbose bool, a bool, b bool, c bool, pointerInt *int, name string, args []string) error {
+//	args: ... Remaining positional arguments
+func App(in io.Reader, out io.Writer, verbose bool, a bool, b bool, c bool, pointerInt *int, name string, args ...string) error {
 	inBytes, _ := io.ReadAll(in)
 	fmt.Fprintf(out, "App in=%s\n", strings.TrimSpace(string(inBytes)))
 	if verbose {

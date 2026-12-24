@@ -276,6 +276,8 @@ comment immediately above a declaration to annotate it from the preceding line.
 A `Flags:` entry takes precedence over inline and preceding annotations for
 the same parameter.
 
+Generated flag help retains Go type notation (for example, `*string`). An explicit nil pointer, slice or map default is displayed as `(default: <unset>)`, distinct from an explicitly empty string `(default: "")`. This is display only; argument binding and optional-value behavior are unchanged. **Since version:** unreleased.
+
 #### Optional-value flags
 
 **Since version:** v0.0.32 (GNU).
@@ -307,6 +309,17 @@ because its native callback cannot distinguish a bare flag from an explicit
 boolean-looking value. Richer consumer-owned types (such as `sql.NullString`)
 can be constructed by using a `generator:` provider depending on the parsed
 optional flag parameter.
+
+For a named boolean flag using the `go-flag` backend, the opt-in
+`(legacy bool values)` annotation also accepts a separate recognized boolean
+literal, for example `app --enabled no`. The same-token spelling
+`--enabled=no` and bare `--enabled` also work. Accepted values are
+`true/t/1/yes/on` and `false/f/0/no/off`, case-insensitively, with surrounding
+whitespace ignored. Other following
+words (including command names, aliases and `--`) are not consumed.
+Declare it on `bool`, `*bool`, `[]bool` or `[]*bool`; it cannot be combined
+with a custom parser or another parser backend. Ordinary Go-flag behavior is
+unchanged without the annotation. **Since version:** unreleased.
 
 `(optional value)` applies only to **named flags**, not positional arguments:
 an `@1` positional can instead be made omittable with `(optional)` or `(default: ".")`, and a
@@ -550,6 +563,21 @@ func Greet(name string) {
 }
 ```
 Usage: `app greet John`
+
+Surplus positional arguments are rejected before the action or its providers run.
+A blank variadic parameter explicitly accepts and discards extra positional words
+for that action only, without adding a CLI flag or weakening required arguments:
+
+```go
+// Greet is a subcommand `app greet`.
+// Flags:
+//
+//     name: @1 Name
+func Greet(name string, _ ...string) { fmt.Println(name) }
+```
+
+Use a named variadic parameter if the action needs the remaining values. `--`
+still ends flag parsing; it does not bypass a fixed-arity action's argument checks.
 
 ### Variadic Arguments
 

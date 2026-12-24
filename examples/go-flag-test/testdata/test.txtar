@@ -4,6 +4,8 @@ stdout 'verbose'
 stdout 'a'
 stdout 'b'
 stdout 'c'
+stdout 'arg=pos1'
+stdout 'arg=pos2'
 
 ! exec go-flag-test -abc
 stderr 'Error: flag provided but not defined: -abc'

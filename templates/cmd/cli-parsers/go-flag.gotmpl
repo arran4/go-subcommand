@@ -204,7 +204,22 @@
 	{{- end }}
 	{{- end }}
 
-	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath())
+	{{- if .LegacyBooleanTree }}
+	legacy := make(map[string]bool)
+	{{- range .Parameters }}
+	{{- if and .LegacyBoolValues (not .Inherited) }}
+	legacy[{{goString .Name}}] = true
+	{{- $name := .Name }}
+	{{- range .FlagAliases }}
+	{{- if ne . $name }}
+	legacy[{{goString .}}] = true
+	{{- end }}
+	{{- end }}
+	{{- end }}
+	{{- end }}
+	{{- end }}
+
+	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath(){{if .LegacyBooleanTree}}, legacy, c.{{if .IsAppRoot}}Commands{{else}}SubCommands{{end}}{{end}})
 	if err != nil {
 		if err == flag.ErrHelp {
 			return nil
