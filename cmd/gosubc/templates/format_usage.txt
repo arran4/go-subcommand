@@ -8,8 +8,8 @@ to match the defined parameters and standard formatting.
 
 
 Flags:
-    {{formatFlagRow 17 17 "--dir string" "(default: \".\")" "The project root directory"}}
-    {{formatFlagRow 17 17 "--inplace" "" "Modify files in place"}}
-    {{formatFlagRow 17 17 "--path []string" "(default: nil)" "Paths to search for subcommands (relative to dir)"}}
-    {{formatFlagRow 17 17 "--recursive" "(default: true)" "Search recursively"}}
-    {{formatFlagRow 17 17 "-h, --help" "" "Print this help message"}}
+    {{formatFlagRow 17 20 "--dir string" "(default: \".\")" "The project root directory"}}
+    {{formatFlagRow 17 20 "--inplace" "" "Modify files in place"}}
+    {{formatFlagRow 17 20 "--path []string" "(default: <unset>)" "Paths to search for subcommands (relative to dir)"}}
+    {{formatFlagRow 17 20 "--recursive" "(default: true)" "Search recursively"}}
+    {{formatFlagRow 17 20 "-h, --help" "" "Print this help message"}}

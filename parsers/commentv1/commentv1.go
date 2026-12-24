@@ -65,6 +65,7 @@ type CommandTree struct {
 	DocStart             token.Pos
 	DocEnd               token.Pos
 	Parameters           []*model.FunctionParameter
+	DiscardTail          bool
 	ReturnsError         bool
 	ReturnCount          int
 	ActionSignatureError string
@@ -272,6 +273,7 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 					DocStart:               cmdTree.DocStart,
 					DocEnd:                 cmdTree.DocEnd,
 					Parameters:             clonedParams,
+					DiscardTail:            cmdTree.DiscardTail,
 					ReturnsError:           cmdTree.ReturnsError,
 					ReturnCount:            cmdTree.ReturnCount,
 					ActionSignature:        cmdTree.ActionSignature,
@@ -324,6 +326,7 @@ func (p *CommentParser) Parse(fsys fs.FS, root string, options *parsers.ParseOpt
 			DocStart:             cmdTree.DocStart,
 			DocEnd:               cmdTree.DocEnd,
 			Parameters:           cmdTree.Parameters,
+			DiscardTail:          cmdTree.DiscardTail,
 			ReturnsError:         cmdTree.ReturnsError,
 			ReturnCount:          cmdTree.ReturnCount,
 			ActionSignature:      cmdTree.ActionSignature,
@@ -543,6 +546,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 			}
 
 			var params []*model.FunctionParameter
+			discardTail := false
 			usedFlagParams := make(map[string]bool)
 			allFuncParamNames := make(map[string]bool)
 			if s.Type.Params != nil {
@@ -560,6 +564,12 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 						if ellipsis, ok := expr.(*ast.Ellipsis); ok {
 							isVarArg = true
 							expr = ellipsis.Elt
+						}
+						// A blank variadic is deliberately ignored by the Go action, so
+						// it needs neither generated storage nor a CLI declaration.
+						if isVarArg && name.Name == "_" {
+							discardTail = true
+							continue
 						}
 
 						var err error
@@ -740,6 +750,9 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
 								fp.PlusValue = c.PlusValue
 							}
+							if c.LegacyBoolValues {
+								fp.LegacyBoolValues = true
+							}
 							if c.OptionalValue {
 								fp.OptionalValue = true
 							}
@@ -798,6 +811,9 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
 								fp.PlusValue = c.PlusValue
 							}
+							if c.LegacyBoolValues {
+								fp.LegacyBoolValues = true
+							}
 							if c.OptionalValue {
 								fp.OptionalValue = true
 							}
@@ -855,6 +871,9 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 							}
 							if c.PlusValue.Mode != "" || c.PlusValue.Func != nil {
 								fp.PlusValue = c.PlusValue
+							}
+							if c.LegacyBoolValues {
+								fp.LegacyBoolValues = true
 							}
 							if c.OptionalValue {
 								fp.OptionalValue = true
@@ -925,7 +944,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 
 						fp.HasExplicitCLISpec = len(fp.FlagAliases) > 0 || len(fp.ShortAliases) > 0 || len(fp.LongAliases) > 0 ||
 							fp.IsPositional || fp.IsVarArg || fp.HasDefaultValue || fp.Required || fp.Optional ||
-							fp.OptionalValue || fp.IsUnmatchedArgv || fp.IsFlagPresence() ||
+							fp.OptionalValue || fp.LegacyBoolValues || fp.IsUnmatchedArgv || fp.IsFlagPresence() ||
 							fp.Parser.Type != "" || fp.PlusBare.Mode != "" || fp.PlusBare.Func != nil ||
 							fp.PlusValue.Mode != "" || fp.PlusValue.Func != nil ||
 							fp.Generator.Type == model.SourceTypeConstructor
@@ -1032,6 +1051,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				ct.DocStart = s.Doc.Pos()
 				ct.DocEnd = s.Doc.End()
 				ct.Parameters = params
+				ct.DiscardTail = discardTail
 				ct.ReturnsError = returnsError
 				ct.ReturnCount = returnCount
 				ct.ActionSignature = signature.GeneratedType
@@ -1065,6 +1085,7 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 				DocStart:             s.Doc.Pos(),
 				DocEnd:               s.Doc.End(),
 				Parameters:           params,
+				DiscardTail:          discardTail,
 				ReturnsError:         returnsError,
 				ReturnCount:          returnCount,
 				ActionSignature:      signature.GeneratedType,
@@ -1155,6 +1176,7 @@ type ParsedParam struct {
 	Required           bool
 	Optional           bool
 	OptionalValue      bool
+	LegacyBoolValues   bool `json:",omitempty"`
 	UnmatchedArgv      bool
 	PlusBare           model.PlusOperationConfig
 	PlusValue          model.PlusOperationConfig
@@ -1423,7 +1445,7 @@ func isLikelyAttribute(attrStr string) bool {
 		}
 	}
 
-	knownSingles := []string{"required", AttributeOptional, "inherited", "from parent", "root context", "constructor", "flag presence", AttributeOptionalValue, AttributeUnmatched, "unmatched argv", "unmatched-argv"}
+	knownSingles := []string{"required", AttributeOptional, "inherited", "from parent", "root context", "constructor", "flag presence", AttributeOptionalValue, AttributeLegacyBoolValues, AttributeUnmatched, "unmatched argv", "unmatched-argv"}
 	parts := splitSafe(lower, ';')
 	useComma := false
 	for _, part := range parts {
@@ -1788,6 +1810,8 @@ func parseAttributes(attrs string, p *ParsedParam) {
 			p.Required = true
 		case AttributeOptional:
 			p.Optional = true
+		case AttributeLegacyBoolValues:
+			p.LegacyBoolValues = true
 		case AttributeOptionalValue:
 			p.OptionalValue = true
 		case AttributeUnmatched, "unmatched argv", "unmatched-argv":

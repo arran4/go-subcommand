@@ -372,6 +372,9 @@ func (c *Generate) Execute(args []string) (err error) {
 		c.Usage()
 		return nil
 	}
+	if len(remainingArgs) > 0 {
+		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	}
 
 	c.explicit = seenFlags
 	if c.CommandAction != nil {

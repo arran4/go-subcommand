@@ -107,7 +107,7 @@ func appendMixedFlags(index *moduleIndex, file *ast.File, importPath, command, m
 			MixedFlag: true, FlagValueBase: underlying, HasExplicitCLISpec: true,
 			Description: d.Description, FlagAliases: d.Flags, ShortAliases: d.ShortFlags, LongAliases: d.LongFlags,
 			Inherited: d.Inherited, HasDefaultValue: d.HasDefaultValue, Default: d.Default,
-			Required: d.Required, OptionalValue: d.OptionalValue, Parser: d.Parser,
+			Required: d.Required, OptionalValue: d.OptionalValue, LegacyBoolValues: d.LegacyBoolValues, Parser: d.Parser,
 			PlusBare: d.PlusBare, PlusValue: d.PlusValue,
 		}
 		if !p.Inherited && len(p.ShortAliases)+len(p.LongAliases) == 0 {
