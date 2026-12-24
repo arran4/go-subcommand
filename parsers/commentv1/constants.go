@@ -71,6 +71,8 @@ const (
 	// AttributeOptionalValue marks a flag whose value is optional.
 	// Usage: (optional value)
 	AttributeOptionalValue = "optional value"
+	// AttributeLegacyBoolValues enables recognized adjacent boolean literals.
+	AttributeLegacyBoolValues = "legacy bool values"
 
 	// AttributeGenerator specifies a generator function for the parameter.
 	// Usage: (generator: MyGeneratorFunc)

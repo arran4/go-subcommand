@@ -558,6 +558,9 @@ func resolveCLIParsers(commands []*model.Command, generatorDefault string) error
 				return err
 			}
 		}
+		if err := validateLegacyBooleanParser(cmd.Parameters, resolved, cmd.MainCmdName); err != nil {
+			return err
+		}
 		if err := validateOptionalValueParser(cmd.Parameters, resolved, cmd.MainCmdName); err != nil {
 			return err
 		}
@@ -583,6 +586,9 @@ func resolveSubCommandCLIParsers(subCommands []*model.SubCommand, inherited stri
 				return err
 			}
 		}
+		if err := validateLegacyBooleanParser(subCommand.Parameters, resolved, subCommand.SubCommandName); err != nil {
+			return err
+		}
 		if err := validateOptionalValueParser(subCommand.Parameters, resolved, subCommand.SubCommandName); err != nil {
 			return err
 		}
@@ -592,6 +598,19 @@ func resolveSubCommandCLIParsers(subCommands []*model.SubCommand, inherited stri
 		currentAncestors := append(append([]*model.FunctionParameter(nil), ancestors...), subCommand.Parameters...)
 		if err := resolveSubCommandCLIParsers(subCommand.SubCommands, resolved, currentAncestors); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func validateLegacyBooleanParser(params []*model.FunctionParameter, backend, command string) error {
+	for _, param := range params {
+		if !param.LegacyBoolValues {
+			continue
+		}
+		validType := param.Type == "bool" || param.Type == "*bool" || param.Type == "[]bool" || param.Type == "[]*bool"
+		if backend != "go-flag" || !validType || param.IsPositional || param.IsVarArg || param.Inherited || param.HasGenerator() || param.HasConstructor() || param.OptionalValue || param.IsUnmatchedArgv || param.HasCustomParser() {
+			return fmt.Errorf("command %q: (legacy bool values) requires a local named bool, *bool, []bool or []*bool with the go-flag backend and no custom parser, for %q", command, param.Name)
 		}
 	}
 	return nil
