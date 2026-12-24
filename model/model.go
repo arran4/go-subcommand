@@ -346,6 +346,8 @@ type Command struct {
 	DocEnd token.Pos
 	// Parameters is the list of parameters (flags and arguments) for the command.
 	Parameters []*FunctionParameter
+	// DiscardTail is set by a blank variadic action parameter.
+	DiscardTail bool `json:",omitempty"`
 	// ReturnsError indicates if the command function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
@@ -468,6 +470,8 @@ type FunctionParameter struct {
 	// It binds directly to native Go scalar types, pointers, and slices, preserving
 	// three-state semantics where the declared type can represent them.
 	OptionalValue bool
+	// LegacyBoolValues opts a named Go-flag bool into recognized adjacent literals.
+	LegacyBoolValues bool `json:",omitempty"`
 	// Generator specifies the source of the parameter value.
 	Generator GeneratorConfig
 	// Parser holds configuration for value parsing.
@@ -1245,6 +1249,11 @@ func (p *FunctionParameter) DefaultString() string {
 // parameters use '-' as a stream selector, so their help must describe the
 // stream rather than leave users to infer that '-' is not a literal filename.
 func (p *FunctionParameter) UsageDefaultString() string {
+	// Distinguish an explicitly unset Go value from an empty string or
+	// collection, without hiding the Go type in the flag syntax.
+	if !p.Required && p.HasDefaultValue && p.Default == "nil" && (p.HasPointer() || p.IsSlice() || strings.HasPrefix(p.Type, "map[")) {
+		return "(default: <unset>)"
+	}
 	if p.HasDefaultValue && p.Default == "-" {
 		if p.IsReader() {
 			return "(default: stdin via '-')"
@@ -1623,6 +1632,7 @@ type SubCommand struct {
 	// Parameters is the list of parameters for this subcommand.
 	Parameters             []*FunctionParameter
 	MixedDisplayParameters []*FunctionParameter `json:"-"`
+	DiscardTail            bool                 `json:",omitempty"`
 	// ReturnsError indicates if the function returns an error.
 	ReturnsError bool
 	// ReturnCount is the number of return values.
@@ -2945,6 +2955,17 @@ func (sc *SubCommand) MixedTree() bool {
 	return sc.MixedMode() || slices.ContainsFunc(sc.SubCommands, (*SubCommand).MixedTree)
 }
 
+func legacyBooleanFlags(params []*FunctionParameter) bool {
+	return slices.ContainsFunc(params, func(p *FunctionParameter) bool { return p.LegacyBoolValues && !p.Inherited })
+}
+func (cmd *Command) LegacyBooleanTree() bool {
+	return legacyBooleanFlags(cmd.Parameters) || slices.ContainsFunc(cmd.SubCommands, (*SubCommand).hasLegacyBooleanFlags)
+}
+func (sc *SubCommand) hasLegacyBooleanFlags() bool {
+	return legacyBooleanFlags(sc.Parameters) || slices.ContainsFunc(sc.SubCommands, (*SubCommand).hasLegacyBooleanFlags)
+}
+func (sc *SubCommand) LegacyBooleanTree() bool { return sc.Command.LegacyBooleanTree() }
+
 func (cmd *Command) MixedPath() string { return cmd.MainCmdName }
 
 func (sc *SubCommand) MixedPath() string { return sc.ProgName() }
@@ -2994,3 +3015,34 @@ func (p *FunctionParameter) MixedProviderBinding(sig ResolvedParamSpec) (MixedPr
 func MixedAggregateField(name string) string { return "mixedValues_" + name }
 
 func (p *FunctionParameter) MixedAggregateField() string { return MixedAggregateField(p.Name) }
+
+// PositionalCapacity reports the fixed number of accepted words, or -1 when
+// an argument captures a tail (its own bounds are checked by the binder).
+func positionalCapacity(params []*FunctionParameter) int {
+	capacity := 0
+	for _, p := range params {
+		if p.Inherited {
+			continue
+		}
+		if p.IsUnmatchedArgv || p.MixedTail || p.IsVarArg {
+			return -1
+		}
+		if p.IsPositional && p.PositionalArgIndex > capacity {
+			capacity = p.PositionalArgIndex
+		}
+	}
+	return capacity
+}
+
+func (cmd *Command) PositionalCapacity() int {
+	if cmd.DiscardTail {
+		return -1
+	}
+	return positionalCapacity(cmd.Parameters)
+}
+func (sc *SubCommand) PositionalCapacity() int {
+	if sc.DiscardTail {
+		return -1
+	}
+	return positionalCapacity(sc.Parameters)
+}

@@ -1,0 +1,126 @@
+Reject surplus positionals by default; a blank variadic discards them for that action only.
+
+-- input/go.mod --
+module example.com/strict
+
+go 1.22
+-- input/app.go --
+package app
+
+import "fmt"
+
+// App is a command `app`.
+
+// Root is a subcommand `app`.
+func Root() { fmt.Println("root") }
+
+type Session struct{}
+
+var ProviderCalls int
+
+func Open() (*Session, error) {
+	ProviderCalls++
+	fmt.Println("provider")
+	return &Session{}, nil
+}
+
+// Group is a command `app generate`.
+// Shared provider: session = Open
+
+// Workflows is a subcommand `app generate workflows`.
+func Workflows(session *Session) { fmt.Println("workflows") }
+
+// Pair is a subcommand `app pair`.
+// Flags:
+//
+//	first: @1 (required) First word
+//	second: @2 (optional) Second word
+func Pair(first, second string) { fmt.Printf("pair=%q,%q\n", first, second) }
+
+// Tail is a subcommand `app tail`.
+// Flags:
+//
+//	words: ... Remaining words
+func Tail(words ...string) { fmt.Printf("tail=%q\n", words) }
+
+// Bounded is a subcommand `app bounded`.
+// Flags:
+//
+//	words: 1...2 Remaining words
+func Bounded(words ...string) { fmt.Printf("bounded=%q\n", words) }
+
+// Discard is a subcommand `app discard`.
+// Flags:
+//
+//	name: @1 Name
+func Discard(name string, _ ...string) { fmt.Println(name) }
+
+// Child is a subcommand `app discard child`.
+func Child() { fmt.Println("child") }
+
+// DiscardAny is a subcommand `app discard-any`.
+// Flags:
+//
+//	name: @1 Name
+func DiscardAny(name string, _ ...any) { fmt.Println(name) }
+
+// Ignore is a subcommand `app ignore`.
+func Ignore(_ ...string) { fmt.Println("ignored") }
+-- input/cmd/app/strict_kind_test.go --
+package main
+
+import (
+	"errors"
+	"testing"
+
+	app "example.com/strict"
+	"example.com/strict/cmd"
+)
+
+func TestStrictKind(t *testing.T) {
+	root, err := NewRoot("app", "", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"generate", "workflows", "extra"},
+		{"discard"},
+		{"discard-any"},
+		{"discard", "child", "extra"},
+		{"bounded", "one", "two", "three"},
+	} {
+		err = root.Execute(args)
+		var usage *cmd.UsageError
+		if !errors.As(err, &usage) || usage.Kind != cmd.UsageInvalidArguments {
+			t.Fatalf("%v: expected invalid-arguments, got %v", args, err)
+		}
+	}
+	if app.ProviderCalls != 0 {
+		t.Fatalf("provider acquired %d times before argument validation", app.ProviderCalls)
+	}
+}
+-- expected/invocations.json --
+[
+  {"args": [], "stdout": "root\n"},
+  {"args": ["--", "ignored"], "status": 1},
+  {"args": ["generate", "workflows"], "stdout": "provider\nworkflows\n"},
+  {"args": ["generate", "workflows", "ignored"], "status": 1},
+  {"args": ["generate", "workflows", "--", "ignored"], "status": 1},
+  {"args": ["pair", "one"], "stdout": "pair=\"one\",\"\"\n"},
+  {"args": ["pair", "one", "two"], "stdout": "pair=\"one\",\"two\"\n"},
+  {"args": ["pair", "one", "two", "three"], "status": 1},
+  {"args": ["tail", "one", "two", "three"], "stdout": "tail=[\"one\" \"two\" \"three\"]\n"},
+  {"args": ["bounded"], "status": 1},
+  {"args": ["bounded", "one", "two"], "stdout": "bounded=[\"one\" \"two\"]\n"},
+  {"args": ["bounded", "one", "two", "three"], "status": 1},
+  {"args": ["discard", "John"], "stdout": "John\n"},
+  {"args": ["discard", "John", "extra"], "stdout": "John\n"},
+  {"args": ["discard", "--", "John", "-extra"], "stdout": "John\n"},
+  {"args": ["discard"], "status": 1},
+  {"args": ["discard", "child"], "stdout": "child\n"},
+  {"args": ["discard", "child", "extra"], "status": 1},
+  {"args": ["discard-any", "John", "extra"], "stdout": "John\n"},
+  {"args": ["discard-any", "--", "John", "-extra"], "stdout": "John\n"},
+  {"args": ["discard-any"], "status": 1},
+  {"args": ["ignore", "--", "extra", "-flag"], "stdout": "ignored\n"}
+]

@@ -18,7 +18,10 @@ builds:
     ldflags:
       - -s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.Date}}
 archives:
-  - format: tar.gz
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
 checksum:
   name_template: 'checksums.txt'
 snapshot:
@@ -36,7 +39,7 @@ nfpms:
     homepage: https://github.com/arran4/go-subcommand
     maintainer: Arran Ubels <arran@ubels.org>
     description: Go Subcommand generator.
-    license: MIT
+    license: BSD-3-Clause
     formats:
       - deb
       - rpm
@@ -85,16 +88,5 @@ docker_manifests:
       - ghcr.io/arran4/go-subcommand:latest-amd64
       - ghcr.io/arran4/go-subcommand:latest-arm64
 
-homebrew_casks:
-  - name: gosubc
-    repository:
-      owner: arran4
-      name: homebrew-tap
-      branch: "{{.ProjectName}}-{{.Version}}"
-      token: "{{ .Env.TAP_GITHUB_TOKEN }}"
-      pull_request:
-        enabled: true
-        base:
-          owner: arran4
-          name: homebrew-tap
-          branch: main
+release:
+  draft: true
