@@ -683,10 +683,26 @@ jobs:
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
-          # Retaining version: '~> v2' for compatibility with GoReleaser v2 configuration blocks like homebrew_casks.
+          # Retain GoReleaser v2 for the existing Docker image configuration.
           version: '~> v2'
           args: ${{ steps.args.outputs.args }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }} # inject secrets.TAP_GITHUB_TOKEN
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+
+      - name: Attach package definitions
+        if: ${{ !contains(steps.args.outputs.args, '--snapshot') }}
+        uses: arran4/pull-packager@latest
+        with:
+          mode: release
+          tag: ${{ github.ref_name }}
+          upload: 'true'
+      - name: Publish verified draft
+        if: ${{ !contains(steps.args.outputs.args, '--snapshot') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          test -s candidate/pull-packager-index.json
+          gh release edit "$TAG" --draft=false
