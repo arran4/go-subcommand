@@ -296,14 +296,14 @@ When switching between ordinary and separated generation, or changing the
 package name, use the established broad cleanup of generated output directories:
 
 ```sh
-gosubc generate --clean --force --separate-dispatch
+gosubc generate --clean --separate-dispatch
 # Switch back to ordinary generation:
-gosubc generate --clean --force --separate-dispatch=false
+gosubc generate --clean --separate-dispatch=false
 ```
 
 Validation and rendering finish before cleanup starts. Cleanup retains handwritten
-files, and `--force` permits extra files in output directories. Treat generated
-output directories as generator-owned: other generated code there can be removed
+siblings. Use `--force` only to deliberately replace a handwritten file at a
+generated output path. Other generated code in output directories can be removed
 by cleanup. Keep handwritten extensions elsewhere where practical. An extension
 of a moved package must be adapted by the application. Keep one pinned project
 generation command and regenerate from source rather than editing generated

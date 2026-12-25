@@ -1162,19 +1162,20 @@ func TestGenerate_Clean(t *testing.T) {
 	writeRuntimeFixture(t, filepath.Join(dir, "app.go"), issueRuntimeSource)
 	writeRuntimeFixture(t, filepath.Join(dir, "parserpkg", "parser.go"), issueRuntimeParserSource)
 
-	if err := Generate(dir, "", "commentv1", nil, true, true, false, nil, false, false, "", "", ""); err != nil {
+	if err := Generate(dir, "", "commentv1", nil, true, false, false, nil, false, false, "", "", ""); err != nil {
 		t.Fatalf("Generate failed: %v", err)
 	}
 
 	customFile := filepath.Join(dir, "cmd", "app", "custom.go")
-	writeRuntimeFixture(t, customFile, "package app\n// Custom user file\n")
+	const customData = "package app\n// Custom user file\n"
+	writeRuntimeFixture(t, customFile, customData)
 
-	if err := Generate(dir, "", "commentv1", nil, true, true, true, nil, false, false, "", "", ""); err != nil {
+	if err := Generate(dir, "", "commentv1", nil, true, false, true, nil, false, false, "", "", ""); err != nil {
 		t.Fatalf("Generate with clean failed: %v", err)
 	}
 
-	if _, err := os.Stat(customFile); os.IsNotExist(err) {
-		t.Errorf("Custom user file custom.go was deleted by --clean!")
+	if got, err := os.ReadFile(customFile); err != nil || string(got) != customData {
+		t.Fatalf("custom.go changed by --clean: %q, %v", got, err)
 	}
 
 	generatedFile := filepath.Join(dir, "cmd", "app", "main.go")
