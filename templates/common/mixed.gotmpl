@@ -66,10 +66,24 @@ func (c *{{if .IsAppRoot}}RootCmd{{else}}{{.SubCommandStructName}}{{end}}) execu
 {{- end }}
 
 {{- define "mixed_commit" }}
-	{{- if .MixedMode }}
+	{{- $command := index . 0 }}
+	{{- $plusMinus := index . 1 }}
+	{{- if $command.MixedMode }}
 	if plan != nil {
-		if err := commitMixed(); err != nil { return err }
+		if err := commitMixed(); err != nil {
+			return err
+		}
+	{{- if $plusMinus }}
 	} else {
+		if err := c.commitAll(); err != nil {
+			return err
+		}
+	{{- end }}
+	}
+	{{- else if $plusMinus }}
+	if err := c.commitAll(); err != nil {
+		return err
+	}
 	{{- end }}
 {{- end }}
 

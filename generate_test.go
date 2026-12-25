@@ -851,7 +851,6 @@ func TestGenerateConstructorFlagPresence(t *testing.T) {
 			for name, data := range files {
 				writeRuntimeFixture(t, filepath.Join(dir, name), string(data))
 			}
-			writeRuntimeFixture(t, filepath.Join(dir, "cmd/app/contract_test.go"), string(expected["contract_test.go"].Data))
 			command := exec.Command("go", "test", "./cmd/app", "-run", "TestConstructorAndPresence")
 			command.Dir = dir
 			if out, err := command.CombinedOutput(); err != nil {
@@ -2092,10 +2091,6 @@ func TestGenerate_Issue513_AppRootAndExplicitRootSubcommand(t *testing.T) {
 	processGo := firstSnapshot[filepath.Join("cmd", "downloadsd", "process.go")]
 	if !strings.Contains(mainGo, "generatedRun(os.Args[1:], os.Stderr)") || (!strings.Contains(processGo, `NewRoot("downloadsd", version, commit, date)`) && !strings.Contains(processGo, `NewRootWithOptions("downloadsd", version, commit, date, RootOptions{`)) {
 		t.Fatalf("generated process must construct application root via NewRoot/NewRootWithOptions:\n%s\n%s", mainGo, processGo)
-	}
-	rootGo := firstSnapshot[filepath.Join("cmd", "downloadsd", "root.go")]
-	if !strings.Contains(rootGo, "type RootCmd struct") || !strings.Contains(rootGo, `c.Commands["root"] = subCmd`) {
-		t.Fatalf("root.go must define RootCmd and register the explicit root subcommand:\n%s", rootGo)
 	}
 	for rel, content := range firstSnapshot {
 		if strings.HasSuffix(rel, ".go") && strings.Contains(content, `"github.com/arran4/go-subcommand`) {

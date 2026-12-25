@@ -594,41 +594,12 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewAdmin() })
-		c.Commands["admin"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewApi() })
-		c.Commands["api"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewCompat() })
-		c.Commands["compat"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewDb() })
-		c.Commands["db"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewJobs() })
-		c.Commands["jobs"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewStores() })
-		c.Commands["stores"] = subCmd
-
-	}
+	c.Commands["admin"] = NewLazyCommand(func() Cmd { return c.NewAdmin() })
+	c.Commands["api"] = NewLazyCommand(func() Cmd { return c.NewApi() })
+	c.Commands["compat"] = NewLazyCommand(func() Cmd { return c.NewCompat() })
+	c.Commands["db"] = NewLazyCommand(func() Cmd { return c.NewDb() })
+	c.Commands["jobs"] = NewLazyCommand(func() Cmd { return c.NewJobs() })
+	c.Commands["stores"] = NewLazyCommand(func() Cmd { return c.NewStores() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -988,24 +959,9 @@ func (c *RootCmd) NewApi() *Api {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewApiHealth() })
-		v.SubCommands["health"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewApiProfile() })
-		v.SubCommands["profile"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewApiUsers() })
-		v.SubCommands["users"] = subCmd
-
-	}
-
+	v.SubCommands["health"] = NewLazyCommand(func() Cmd { return v.NewApiHealth() })
+	v.SubCommands["profile"] = NewLazyCommand(func() Cmd { return v.NewApiProfile() })
+	v.SubCommands["users"] = NewLazyCommand(func() Cmd { return v.NewApiUsers() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -1636,18 +1592,8 @@ func (c *Api) NewApiUsers() *ApiUsers {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewApiUsersDelete() })
-		v.SubCommands["delete"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewApiUsersList() })
-		v.SubCommands["list"] = subCmd
-
-	}
-
+	v.SubCommands["delete"] = NewLazyCommand(func() Cmd { return v.NewApiUsersDelete() })
+	v.SubCommands["list"] = NewLazyCommand(func() Cmd { return v.NewApiUsersList() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -2359,18 +2305,8 @@ func (c *RootCmd) NewAdmin() *Admin {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewAdminInspect() })
-		v.SubCommands["inspect"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewAdminPing() })
-		v.SubCommands["ping"] = subCmd
-
-	}
-
+	v.SubCommands["inspect"] = NewLazyCommand(func() Cmd { return v.NewAdminInspect() })
+	v.SubCommands["ping"] = NewLazyCommand(func() Cmd { return v.NewAdminPing() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -3035,18 +2971,8 @@ func (c *RootCmd) NewJobs() *Jobs {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewJobsCustom() })
-		v.SubCommands["custom"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewJobsRun() })
-		v.SubCommands["run"] = subCmd
-
-	}
-
+	v.SubCommands["custom"] = NewLazyCommand(func() Cmd { return v.NewJobsCustom() })
+	v.SubCommands["run"] = NewLazyCommand(func() Cmd { return v.NewJobsRun() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -3830,12 +3756,7 @@ func (c *RootCmd) NewDb() *Db {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewDbQuery() })
-		v.SubCommands["query"] = subCmd
-
-	}
-
+	v.SubCommands["query"] = NewLazyCommand(func() Cmd { return v.NewDbQuery() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -4318,12 +4239,7 @@ func (c *RootCmd) NewStores() *Stores {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewStoresSync() })
-		v.SubCommands["sync"] = subCmd
-
-	}
-
+	v.SubCommands["sync"] = NewLazyCommand(func() Cmd { return v.NewStoresSync() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

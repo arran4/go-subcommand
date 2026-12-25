@@ -198,7 +198,6 @@ func (c *Collect) execute(args []string, plan *mixedPlan) (err error) {
 		if err := commitMixed(); err != nil {
 			return err
 		}
-	} else {
 	}
 	if plan == nil {
 

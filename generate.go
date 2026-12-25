@@ -697,7 +697,12 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 	prov := GetProvenance(replaceTemplates, projectProvenance, timestamp, provVersion, provCommit, provDate)
 	dataModel.Provenance = &prov
 
-	collector := NewCollectingFileWriter()
+	collector := &generationCollector{CollectingFileWriter: NewCollectingFileWriter()}
+	for _, opt := range ops {
+		if observer, ok := opt.(generatedGoObserver); ok {
+			collector.observeGo = observer
+		}
+	}
 
 	for _, cmd := range dataModel.Commands {
 		if err := validateMixedFlags(cmd); err != nil {
@@ -816,7 +821,7 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		}
 	}
 
-	if err := planLegacyAgentsMigration(writer, collector, filepath.Join(dir, "cmd", "AGENTS.md"), filepath.Join(dir, "cmd", "agents.md")); err != nil {
+	if err := planLegacyAgentsMigration(writer, collector.CollectingFileWriter, filepath.Join(dir, "cmd", "AGENTS.md"), filepath.Join(dir, "cmd", "agents.md")); err != nil {
 		return err
 	}
 
@@ -1953,9 +1958,9 @@ func generateFile(writer FileWriter, dir, fileName, templateName string, data in
 
 	var content []byte
 	if formatCode {
-		formatted, err := format.Source(buf.Bytes())
+		formatted, err := formatGeneratedGo(writer, templateName, filepath.Join(dir, fileName), buf.Bytes())
 		if err != nil {
-			return fmt.Errorf("failed to format generated code for %s: %w\n%s", fileName, err, buf.String())
+			return err
 		}
 		content = formatted
 	} else {

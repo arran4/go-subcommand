@@ -17,3 +17,5 @@ Provide copyable annotated Go/config, generation/invocation commands and expecte
 Use `testing/fstest.MapFS` and `CollectingFileWriter` rather than disk I/O; use `//go:embed` for large test fixtures in `testdata/`. Match source filename exactly (`foo_test.go` for `foo.go`).
 
 Run the Go suite and applicable lint checks. Diagnose lint failures through configuration and Go compatibility; do not change or downgrade golangci-lint or its action version without direction.
+
+After Go template changes, run `go test . -run "^TestGeneratedGo(Raw|TXTAR)Formatting$"`; review changed artifacts before updating the baseline with `GOSUBC_UPDATE_FORMAT_BASELINE=1 go test . -run "^TestGeneratedGoRawFormatting$"`. Keep final Go formatting enabled.

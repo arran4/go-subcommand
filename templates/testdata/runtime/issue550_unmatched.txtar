@@ -522,29 +522,10 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewChild() })
-		c.Commands["child"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewOther() })
-		c.Commands["other"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewRun() })
-		c.Commands["run"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewVolume() })
-		c.Commands["volume"] = subCmd
-
-	}
+	c.Commands["child"] = NewLazyCommand(func() Cmd { return c.NewChild() })
+	c.Commands["other"] = NewLazyCommand(func() Cmd { return c.NewOther() })
+	c.Commands["run"] = NewLazyCommand(func() Cmd { return c.NewRun() })
+	c.Commands["volume"] = NewLazyCommand(func() Cmd { return c.NewVolume() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

@@ -273,16 +273,7 @@ func (c *{{.SubCommandStructName}}) Execute(args []string) (err error) {
  {{dispatchLocalName . "dispatcher"}}, {{dispatchLocalName . "ok"}} := c.RootCmd.{{.Command.DispatcherFieldName}}.(interface { {{.DispatchMethod}}{{dispatchSignature .}} })
  if !{{dispatchLocalName . "ok"}} { return &ErrDispatcherMethodNotImplemented{Command: "{{.ActionCanonicalPath}}", Method: "{{.DispatchMethod}}"} }
  {{- end}}
-	{{- template "mixed_commit" . }}
-
-	{{- if .HasPlusMinusInHierarchy }}
-	if err := c.commitAll(); err != nil {
-		return err
-	}
-	{{- end }}
-	{{- if .MixedMode }}
-	}
-	{{- end }}
+	{{- template "mixed_commit" (list . .HasPlusMinusInHierarchy) }}
 	{{- if $hasStagedFlags }}
 	for _, fn := range stagedIO {
 		if err := fn(); err != nil {
@@ -444,15 +435,19 @@ func (c *{{if .Parent}}{{.Parent.SubCommandStructName}}{{else}}RootCmd{{end}}) {
 		return nil
 	}
 	{{end}}
-	{{range .SubCommands}}
+	{{- range .SubCommands }}
+	{{- if .Aliases }}
 	{
 		subCmd := NewLazyCommand(func() Cmd { return v.{{.ConstructorMethodName}}() })
 		v.SubCommands["{{.SubCommandName | lower}}"] = subCmd
-		{{range .Aliases}}
+		{{- range .Aliases }}
 		v.SubCommands["{{. | lower}}"] = subCmd
-		{{end}}
+		{{- end }}
 	}
-	{{end}}
+	{{- else }}
+	v.SubCommands["{{.SubCommandName | lower}}"] = NewLazyCommand(func() Cmd { return v.{{.ConstructorMethodName}}() })
+	{{- end }}
+	{{- end }}
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

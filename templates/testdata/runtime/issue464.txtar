@@ -953,47 +953,13 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewEffect() })
-		c.Commands["effect"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewGnu() })
-		c.Commands["gnu"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewLegacy() })
-		c.Commands["legacy"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewOps() })
-		c.Commands["ops"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewPlusMinus() })
-		c.Commands["plus-minus"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewSingle() })
-		c.Commands["single"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewValues() })
-		c.Commands["values"] = subCmd
-
-	}
+	c.Commands["effect"] = NewLazyCommand(func() Cmd { return c.NewEffect() })
+	c.Commands["gnu"] = NewLazyCommand(func() Cmd { return c.NewGnu() })
+	c.Commands["legacy"] = NewLazyCommand(func() Cmd { return c.NewLegacy() })
+	c.Commands["ops"] = NewLazyCommand(func() Cmd { return c.NewOps() })
+	c.Commands["plus-minus"] = NewLazyCommand(func() Cmd { return c.NewPlusMinus() })
+	c.Commands["single"] = NewLazyCommand(func() Cmd { return c.NewSingle() })
+	c.Commands["values"] = NewLazyCommand(func() Cmd { return c.NewValues() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -2094,18 +2060,8 @@ func (c *Gnu) NewGnuPm() *GnuPm {
 		return nil
 	}
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewGnuPmDeep() })
-		v.SubCommands["deep"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewGnuPmOld() })
-		v.SubCommands["old"] = subCmd
-
-	}
-
+	v.SubCommands["deep"] = NewLazyCommand(func() Cmd { return v.NewGnuPmDeep() })
+	v.SubCommands["old"] = NewLazyCommand(func() Cmd { return v.NewGnuPmOld() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {

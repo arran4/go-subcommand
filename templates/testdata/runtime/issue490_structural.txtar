@@ -1210,12 +1210,7 @@ func (c *RootCmd) NewContext() *Context {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewContextShow() })
-		v.SubCommands["show"] = subCmd
-
-	}
-
+	v.SubCommands["show"] = NewLazyCommand(func() Cmd { return v.NewContextShow() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -3386,12 +3381,7 @@ func (c *RootCmd) NewHistory() *History {
 	set.SetOutput(v.outputStderr())
 	set.Usage = v.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewHistoryScreen() })
-		v.SubCommands["screen"] = subCmd
-
-	}
-
+	v.SubCommands["screen"] = NewLazyCommand(func() Cmd { return v.NewHistoryScreen() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -4883,89 +4873,20 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	c.FlagSet.SetOutput(c.outputStderr())
 	c.FlagSet.Usage = c.Usage
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewArguments() })
-		c.Commands["arguments"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewContext() })
-		c.Commands["context"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewCount() })
-		c.Commands["count"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewEcho() })
-		c.Commands["echo"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewFail() })
-		c.Commands["fail"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewHistory() })
-		c.Commands["history"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewInspect() })
-		c.Commands["inspect"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewPair() })
-		c.Commands["pair"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewRead() })
-		c.Commands["read"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewRun() })
-		c.Commands["run"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewSave() })
-		c.Commands["save"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewSession() })
-		c.Commands["session"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewShell() })
-		c.Commands["shell"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewWrite() })
-		c.Commands["write"] = subCmd
-
-	}
+	c.Commands["arguments"] = NewLazyCommand(func() Cmd { return c.NewArguments() })
+	c.Commands["context"] = NewLazyCommand(func() Cmd { return c.NewContext() })
+	c.Commands["count"] = NewLazyCommand(func() Cmd { return c.NewCount() })
+	c.Commands["echo"] = NewLazyCommand(func() Cmd { return c.NewEcho() })
+	c.Commands["fail"] = NewLazyCommand(func() Cmd { return c.NewFail() })
+	c.Commands["history"] = NewLazyCommand(func() Cmd { return c.NewHistory() })
+	c.Commands["inspect"] = NewLazyCommand(func() Cmd { return c.NewInspect() })
+	c.Commands["pair"] = NewLazyCommand(func() Cmd { return c.NewPair() })
+	c.Commands["read"] = NewLazyCommand(func() Cmd { return c.NewRead() })
+	c.Commands["run"] = NewLazyCommand(func() Cmd { return c.NewRun() })
+	c.Commands["save"] = NewLazyCommand(func() Cmd { return c.NewSave() })
+	c.Commands["session"] = NewLazyCommand(func() Cmd { return c.NewSession() })
+	c.Commands["shell"] = NewLazyCommand(func() Cmd { return c.NewShell() })
+	c.Commands["write"] = NewLazyCommand(func() Cmd { return c.NewWrite() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -5952,17 +5873,9 @@ func (c *RootCmd) NewSession() *Session {
 	{
 		subCmd := NewLazyCommand(func() Cmd { return v.NewSessionList() })
 		v.SubCommands["list"] = subCmd
-
 		v.SubCommands["ls"] = subCmd
-
 	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return v.NewSessionSwitch() })
-		v.SubCommands["switch"] = subCmd
-
-	}
-
+	v.SubCommands["switch"] = NewLazyCommand(func() Cmd { return v.NewSessionSwitch() })
 	v.SubCommands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
@@ -9992,23 +9905,9 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 
 	c.StringVar(&c.label, "label", errors_2.DefaultLabel(), "Local default expression.")
 
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewNamed() })
-		c.Commands["named"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewNested() })
-		c.Commands["nested"] = subCmd
-
-	}
-
-	{
-		subCmd := NewLazyCommand(func() Cmd { return c.NewRemote() })
-		c.Commands["remote"] = subCmd
-
-	}
+	c.Commands["named"] = NewLazyCommand(func() Cmd { return c.NewNamed() })
+	c.Commands["nested"] = NewLazyCommand(func() Cmd { return c.NewNested() })
+	c.Commands["remote"] = NewLazyCommand(func() Cmd { return c.NewRemote() })
 	c.Commands["help"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
