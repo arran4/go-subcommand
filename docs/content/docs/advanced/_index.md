@@ -9,6 +9,8 @@ See [How generation works](generator-design-principles/) for the relationship be
 
 See [Project generation configuration](project-configuration/) for optional versioned generator settings and explicit CLI override precedence.
 
+See [Template discovery and overlays](template-overlays/) to customize generation templates.
+
 See [Functionless command metadata](command-metadata/) for explicit root identity and help without an action, Go/config declarations, documentation and man appendices.
 
 See [Scoped providers and command initializers](scoped-lifecycle/) for the merged lifecycle syntax, demand-only typed dependencies and selected-path guards. Use `Requires:` (since version: v0.0.34) for new declarations; the older declarations remain supported.

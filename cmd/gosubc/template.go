@@ -159,8 +159,20 @@ func (c *RootCmd) NewTemplate() *Template {
 	}
 
 	{
+		subCmd := NewLazyCommand(func() Cmd { return v.NewTemplateExtract() })
+		v.SubCommands["extract"] = subCmd
+
+	}
+
+	{
 		subCmd := NewLazyCommand(func() Cmd { return v.NewTemplateLayout() })
 		v.SubCommands["layout"] = subCmd
+
+	}
+
+	{
+		subCmd := NewLazyCommand(func() Cmd { return v.NewTemplateList() })
+		v.SubCommands["list"] = subCmd
 
 	}
 

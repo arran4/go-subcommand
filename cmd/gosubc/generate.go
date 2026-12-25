@@ -30,7 +30,8 @@ type Generate struct {
 	recursive           bool
 	force               bool
 	clean               bool
-	replaceTemplates    []string
+	inspectTemplates    bool
+	strictTemplates     bool
 	projectProvenance   bool
 	timestamp           bool
 	emitGoGenerate      bool
@@ -40,6 +41,9 @@ type Generate struct {
 	provDate            string
 	configPath          string
 	explicit            map[string]bool
+	overlays            []any
+	replaceTemplate     go_subcommand.TemplateReplacement
+	templateDir         go_subcommand.TemplateDirectory
 	SubCommands         map[string]func() Cmd
 	CommandAction       func(c *Generate) error
 }
@@ -70,312 +74,390 @@ func (c *Generate) UsageRecursive() {
 }
 
 func (c *Generate) Execute(args []string) (err error) {
-	var remainingArgs []string
-	seenFlags := make(map[string]bool)
-	dashDashSeen := false
-	for i := 0; i < len(args); i++ {
-		arg := args[i]
-		if arg == "--" {
-			dashDashSeen = true
-			remainingArgs = append(remainingArgs, args[i+1:]...)
-			break
+	if plan := planMixed("gosubc generate", args); plan != nil {
+		return c.dispatchMixed(plan)
+	}
+	return c.execute(args, nil)
+}
+
+func (c *Generate) execute(args []string, plan *mixedPlan) (err error) {
+	var cleanups []func() error
+	defer func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			if cerr := cleanups[i](); cerr != nil && err == nil {
+				err = cerr
+			}
 		}
-		if strings.HasPrefix(arg, "--") {
-			if arg == "--help" {
-				c.Usage()
-				return nil
+	}()
+	var remainingArgs []string
+	var seenFlags map[string]bool
+	_ = seenFlags
+	if plan != nil {
+		if plan.err != nil {
+			return plan.err
+		}
+		switch plan.special {
+		case "help", "usage":
+			c.Usage()
+			return nil
+		case "version":
+			fmt.Fprintf(c.outputStdout(), "Version: %s\nCommit: %s\nDate: %s\n", c.Version, c.Commit, c.Date)
+			return nil
+		}
+		remainingArgs = plan.positionals
+		seenFlags, err = plan.seenFlags()
+		if err != nil {
+			return err
+		}
+	} else {
+		seenFlags = make(map[string]bool)
+		dashDashSeen := false
+		for i := 0; i < len(args); i++ {
+			arg := args[i]
+			if arg == "--" {
+				dashDashSeen = true
+				remainingArgs = append(remainingArgs, args[i+1:]...)
+				break
 			}
-			name := arg[2:]
-			value := ""
-			hasValue := false
-			if strings.Contains(name, "=") {
-				parts := strings.SplitN(name, "=", 2)
-				name = parts[0]
-				value = parts[1]
-				hasValue = true
-			}
-			_ = value
-			_ = hasValue
-			switch name {
-
-			case "dir":
-				seenFlags["dir"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.dir = value
-
-			case "manDir", "man-dir":
-				seenFlags["manDir"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.manDir = value
-
-			case "parserName", "parser-name":
-				seenFlags["parserName"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.parserName = value
-
-			case "cliParser", "cli-parser":
-				seenFlags["cliParser"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.cliParser = value
-
-			case "separateDispatch", "separate-dispatch":
-				seenFlags["separateDispatch"] = true
-				if hasValue {
-					b, err := strconv.ParseBool(value)
-					if err != nil {
-						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
-					}
-					c.separateDispatch = b
-				} else {
-					c.separateDispatch = true
-				}
-
-			case "dispatcherPackage", "dispatcher-package":
-				seenFlags["dispatcherPackage"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.dispatcherPackage = value
-
-			case "paths", "path":
-				seenFlags["paths"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.paths = append(c.paths, value)
-
-			case "recursive":
-				seenFlags["recursive"] = true
-				if hasValue {
-					b, err := strconv.ParseBool(value)
-					if err != nil {
-						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
-					}
-					c.recursive = b
-				} else {
-					c.recursive = true
-				}
-
-			case "force":
-				seenFlags["force"] = true
-				if hasValue {
-					b, err := strconv.ParseBool(value)
-					if err != nil {
-						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
-					}
-					c.force = b
-				} else {
-					c.force = true
-				}
-
-			case "clean":
-				seenFlags["clean"] = true
-				if hasValue {
-					b, err := strconv.ParseBool(value)
-					if err != nil {
-						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
-					}
-					c.clean = b
-				} else {
-					c.clean = true
-				}
-
-			case "replaceTemplates", "replace-template":
-				seenFlags["replaceTemplates"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.replaceTemplates = append(c.replaceTemplates, value)
-
-			case "projectProvenance", "project-provenance", "project":
-				seenFlags["projectProvenance"] = true
-				if hasValue {
-					b, err := strconv.ParseBool(value)
-					if err != nil {
-						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
-					}
-					c.projectProvenance = b
-				} else {
-					c.projectProvenance = true
-				}
-
-			case "timestamp":
-				seenFlags["timestamp"] = true
-				if hasValue {
-					b, err := strconv.ParseBool(value)
-					if err != nil {
-						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
-					}
-					c.timestamp = b
-				} else {
-					c.timestamp = true
-				}
-
-			case "emitGoGenerate", "emit-go-generate":
-				seenFlags["emitGoGenerate"] = true
-				if hasValue {
-					b, err := strconv.ParseBool(value)
-					if err != nil {
-						return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
-					}
-					c.emitGoGenerate = b
-				} else {
-					c.emitGoGenerate = true
-				}
-
-			case "regenerationCommand", "regenerate-command":
-				seenFlags["regenerationCommand"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.regenerationCommand = value
-
-			case "provVersion", "prov-version":
-				seenFlags["provVersion"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.provVersion = value
-
-			case "provCommit", "prov-commit":
-				seenFlags["provCommit"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.provCommit = value
-
-			case "provDate", "prov-date":
-				seenFlags["provDate"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.provDate = value
-
-			case "configPath", "config":
-				seenFlags["configPath"] = true
-				if !hasValue {
-					if i+1 < len(args) {
-						value = args[i+1]
-						i++
-					} else {
-						return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
-					}
-				}
-				c.configPath = value
-			default:
-				return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
-			}
-		} else if strings.HasPrefix(arg, "-") && arg != "-" {
-			// Short flags
-			shorts := arg[1:]
-			for j := 0; j < len(shorts); j++ {
-				char := string(shorts[j])
-				if char == "h" {
+			if strings.HasPrefix(arg, "--") {
+				if arg == "--help" {
 					c.Usage()
 					return nil
 				}
-				found := false
+				name := arg[2:]
+				value := ""
+				hasValue := false
+				if strings.Contains(name, "=") {
+					parts := strings.SplitN(name, "=", 2)
+					name = parts[0]
+					value = parts[1]
+					hasValue = true
+				}
+				_ = value
+				_ = hasValue
+				switch name {
 
-				if !found {
-					return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+				case "dir":
+					seenFlags["dir"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.dir = value
+
+				case "manDir", "man-dir":
+					seenFlags["manDir"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.manDir = value
+
+				case "parserName", "parser-name":
+					seenFlags["parserName"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.parserName = value
+
+				case "cliParser", "cli-parser":
+					seenFlags["cliParser"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.cliParser = value
+
+				case "separateDispatch", "separate-dispatch":
+					seenFlags["separateDispatch"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.separateDispatch = b
+					} else {
+						c.separateDispatch = true
+					}
+
+				case "dispatcherPackage", "dispatcher-package":
+					seenFlags["dispatcherPackage"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.dispatcherPackage = value
+
+				case "paths", "path":
+					seenFlags["paths"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.paths = append(c.paths, value)
+
+				case "recursive":
+					seenFlags["recursive"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.recursive = b
+					} else {
+						c.recursive = true
+					}
+
+				case "force":
+					seenFlags["force"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.force = b
+					} else {
+						c.force = true
+					}
+
+				case "clean":
+					seenFlags["clean"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.clean = b
+					} else {
+						c.clean = true
+					}
+
+				case "inspectTemplates", "inspect-templates":
+					seenFlags["inspectTemplates"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.inspectTemplates = b
+					} else {
+						c.inspectTemplates = true
+					}
+
+				case "strictTemplates", "strict-templates":
+					seenFlags["strictTemplates"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.strictTemplates = b
+					} else {
+						c.strictTemplates = true
+					}
+
+				case "projectProvenance", "project-provenance", "project":
+					seenFlags["projectProvenance"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.projectProvenance = b
+					} else {
+						c.projectProvenance = true
+					}
+
+				case "timestamp":
+					seenFlags["timestamp"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.timestamp = b
+					} else {
+						c.timestamp = true
+					}
+
+				case "emitGoGenerate", "emit-go-generate":
+					seenFlags["emitGoGenerate"] = true
+					if hasValue {
+						b, err := strconv.ParseBool(value)
+						if err != nil {
+							return c.usageError(cmd.UsageInvalidValue, name, err, "invalid boolean value for flag %s: %s", name, value)
+						}
+						c.emitGoGenerate = b
+					} else {
+						c.emitGoGenerate = true
+					}
+
+				case "regenerationCommand", "regenerate-command":
+					seenFlags["regenerationCommand"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.regenerationCommand = value
+
+				case "provVersion", "prov-version":
+					seenFlags["provVersion"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.provVersion = value
+
+				case "provCommit", "prov-commit":
+					seenFlags["provCommit"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.provCommit = value
+
+				case "provDate", "prov-date":
+					seenFlags["provDate"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.provDate = value
+
+				case "configPath", "config":
+					seenFlags["configPath"] = true
+					if !hasValue {
+						if i+1 < len(args) {
+							value = args[i+1]
+							i++
+						} else {
+							return c.usageError(cmd.UsageMissingFlagValue, name, nil, "flag %s requires a value", name)
+						}
+					}
+					c.configPath = value
+				default:
+					return c.usageError(cmd.UsageUnknownFlag, name, nil, "unknown flag: --%s", name)
+				}
+			} else if strings.HasPrefix(arg, "-") && arg != "-" {
+				// Short flags
+				shorts := arg[1:]
+				for j := 0; j < len(shorts); j++ {
+					char := string(shorts[j])
+					if char == "h" {
+						c.Usage()
+						return nil
+					}
+					found := false
+
+					if !found {
+						return c.usageError(cmd.UsageUnknownFlag, char, nil, "unknown flag: -%s", char)
+					}
+				}
+			} else {
+				remainingArgs = append(remainingArgs, args[i:]...)
+				break
+			}
+		}
+
+		isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
+		if !isHelpRequest && !dashDashSeen {
+			for _, arg := range remainingArgs {
+				if arg == "--" {
+					break
+				}
+				if arg == "-h" || arg == "--help" {
+					isHelpRequest = true
+					break
 				}
 			}
-		} else {
-			remainingArgs = append(remainingArgs, args[i:]...)
-			break
 		}
-	}
 
-	isHelpRequest := !dashDashSeen && len(remainingArgs) > 0 && (remainingArgs[0] == "help" || remainingArgs[0] == "usage")
-	if !isHelpRequest && !dashDashSeen {
-		for _, arg := range remainingArgs {
-			if arg == "--" {
-				break
-			}
-			if arg == "-h" || arg == "--help" {
-				isHelpRequest = true
-				break
+		if !dashDashSeen && len(remainingArgs) > 0 {
+			if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
+				return cmd().Execute(remainingArgs[1:])
 			}
 		}
-	}
 
-	if !dashDashSeen && len(remainingArgs) > 0 {
-		if cmd, ok := c.SubCommands[remainingArgs[0]]; ok {
-			return cmd().Execute(remainingArgs[1:])
+		if isHelpRequest && len(remainingArgs) > 0 {
+			c.Usage()
+			return nil
 		}
 	}
-
-	if isHelpRequest && len(remainingArgs) > 0 {
-		c.Usage()
-		return nil
+	var commitMixed func() error
+	if plan != nil {
+		owners := map[string]mixedBinder{
+			"gosubc generate": c,
+			"gosubc":          c.RootCmd,
+		}
+		tail, foreign, commits, bindErr := plan.bind(owners, &cleanups)
+		if bindErr != nil {
+			return bindErr
+		}
+		commitMixed = func() error {
+			for _, owner := range owners {
+				owner.resetMixed()
+			}
+			_ = tail
+			_ = foreign
+			c.overlays = tail
+			for _, commit := range commits {
+				if err := commit(); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
 	}
-	if len(remainingArgs) > 0 {
-		return c.usageError(cmd.UsageInvalidArguments, "", nil, "expected at most 0 positional arguments, got %d", len(remainingArgs))
+	if plan != nil {
+		if err := commitMixed(); err != nil {
+			return err
+		}
+	} else {
 	}
+	if plan == nil {
 
+	}
 	c.explicit = seenFlags
 	if c.CommandAction != nil {
 		if err := c.CommandAction(c); err != nil {
@@ -417,7 +499,9 @@ func (c *RootCmd) NewGenerate() *Generate {
 
 	set.BoolVar(&v.clean, "clean", false, "Clean/remove generated files before generating")
 
-	set.Var((*StringSlice)(&v.replaceTemplates), "replace-template", "Replace templates. Formats: <alias>=<file>, <folder>, <txtar>.")
+	set.BoolVar(&v.inspectTemplates, "inspect-templates", false, "Validate overlays and print their origins without writing files.")
+
+	set.BoolVar(&v.strictTemplates, "strict-templates", false, "Reject shadowing between explicit overlay layers.")
 
 	set.BoolVar(&v.projectProvenance, "project-provenance", true, "Include target Git metadata in provenance")
 	set.BoolVar(&v.projectProvenance, "project", true, "Include target Git metadata in provenance")
@@ -439,7 +523,7 @@ func (c *RootCmd) NewGenerate() *Generate {
 
 	v.CommandAction = func(c *Generate) error {
 
-		err := go_subcommand.GenerateCLIConfiguredDispatchAction(c.dir, c.manDir, c.parserName, c.cliParser, c.separateDispatch, c.dispatcherPackage, c.paths, c.recursive, c.force, c.clean, c.replaceTemplates, c.projectProvenance, c.timestamp, c.emitGoGenerate, c.regenerationCommand, c.provVersion, c.provCommit, c.provDate, c.configPath, c.explicit)
+		err := go_subcommand.GenerateCLIWithTemplateLayers(c.dir, c.manDir, c.parserName, c.cliParser, c.separateDispatch, c.dispatcherPackage, c.paths, c.recursive, c.force, c.clean, c.inspectTemplates, c.strictTemplates, c.projectProvenance, c.timestamp, c.emitGoGenerate, c.regenerationCommand, c.provVersion, c.provCommit, c.provDate, c.configPath, c.explicit, c.overlays...)
 		if err != nil {
 			var exitCode *cmd.ErrExitCode
 			if errors.As(err, &exitCode) {
@@ -488,4 +572,646 @@ func (c *RootCmd) NewGenerate() *Generate {
 		}
 	}
 	return v
+}
+
+func (c *Generate) dispatchMixed(plan *mixedPlan) error {
+	if len(plan.route) != 0 {
+		next := plan.route[0]
+		plan.route = plan.route[1:]
+		return c.SubCommands[next]().(interface{ dispatchMixed(*mixedPlan) error }).dispatchMixed(plan)
+	}
+	return c.execute(nil, plan)
+}
+
+func (c *Generate) resetMixed() {
+	{
+		var zero go_subcommand.TemplateReplacement
+		c.replaceTemplate = zero
+	}
+	{
+		var zero go_subcommand.TemplateDirectory
+		c.templateDir = zero
+	}
+}
+
+func (c *Generate) bindMixed(event mixedEvent, invocationCleanups *[]func() error) (any, func() error, error) {
+	switch event.key.name {
+	case "dir":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = "."
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.dir = value
+			return nil
+		}, nil
+	case "manDir":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = ""
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.manDir = value
+			return nil
+		}, nil
+	case "parserName":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = "commentv1"
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.parserName = value
+			return nil
+		}, nil
+	case "cliParser":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = "gnu"
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.cliParser = value
+			return nil
+		}, nil
+	case "separateDispatch":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "false"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.separateDispatch = value
+			return nil
+		}, nil
+	case "dispatcherPackage":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = "dispatch"
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.dispatcherPackage = value
+			return nil
+		}, nil
+	case "paths":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = "nil"
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.paths = append(c.paths, value)
+			return nil
+		}, nil
+	case "recursive":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "true"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.recursive = value
+			return nil
+		}, nil
+	case "force":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "false"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.force = value
+			return nil
+		}, nil
+	case "clean":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "false"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.clean = value
+			return nil
+		}, nil
+	case "inspectTemplates":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "false"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.inspectTemplates = value
+			return nil
+		}, nil
+	case "strictTemplates":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "false"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.strictTemplates = value
+			return nil
+		}, nil
+	case "projectProvenance":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "true"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.projectProvenance = value
+			return nil
+		}, nil
+	case "timestamp":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "true"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.timestamp = value
+			return nil
+		}, nil
+	case "emitGoGenerate":
+		var value bool
+		if event.flag.Name == "" {
+			event.flag.Value = "true"
+			event.flag.Assigned = true
+			if !event.flag.Assigned {
+				event.flag.Value = "true"
+				if event.flag.IsPlus {
+					event.flag.Value = "false"
+				}
+			}
+			{
+				v, err := strconv.ParseBool(event.flag.Value)
+				if err != nil {
+					return nil, nil, err
+				}
+				value = v
+			}
+		} else {
+			{
+				if !event.flag.Assigned {
+					event.flag.Value = "true"
+					if event.flag.IsPlus {
+						event.flag.Value = "false"
+					}
+				}
+				{
+					v, err := strconv.ParseBool(event.flag.Value)
+					if err != nil {
+						return nil, nil, err
+					}
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.emitGoGenerate = value
+			return nil
+		}, nil
+	case "regenerationCommand":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = ""
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.regenerationCommand = value
+			return nil
+		}, nil
+	case "provVersion":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = ""
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.provVersion = value
+			return nil
+		}, nil
+	case "provCommit":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = ""
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.provCommit = value
+			return nil
+		}, nil
+	case "provDate":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = ""
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.provDate = value
+			return nil
+		}, nil
+	case "configPath":
+		var value string
+		if event.flag.Name == "" {
+			event.flag.Value = ""
+			event.flag.Assigned = true
+			{
+				v := event.flag.Value
+				value = v
+			}
+		} else {
+			{
+				{
+					v := event.flag.Value
+					value = v
+				}
+			}
+		}
+		return value, func() error {
+			c.configPath = value
+			return nil
+		}, nil
+	case "replaceTemplate":
+		if event.flag.Name == "" {
+			return nil, nil, nil
+		}
+		var value go_subcommand.TemplateReplacement
+		{
+			{
+				{
+					v := event.flag.Value
+					value = go_subcommand.TemplateReplacement(v)
+				}
+			}
+		}
+		return value, func() error {
+			c.replaceTemplate = value
+			return nil
+		}, nil
+	case "templateDir":
+		if event.flag.Name == "" {
+			return nil, nil, nil
+		}
+		var value go_subcommand.TemplateDirectory
+		{
+			{
+				{
+					v := event.flag.Value
+					value = go_subcommand.TemplateDirectory(v)
+				}
+			}
+		}
+		return value, func() error {
+			c.templateDir = value
+			return nil
+		}, nil
+	}
+	return nil, nil, fmt.Errorf("missing flag binding for %s", event.key.name)
 }

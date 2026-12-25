@@ -866,9 +866,20 @@ Generates the Go code for your CLI.
 *   `--dir <path>`: Root directory containing `go.mod`. Defaults to current directory.
 *   `--man-dir <path>`: Directory to write man pages to.
 *   `--replace-template <alias>=<file>|<dir>|<txtar>`: Overlays custom templates onto built-in generation templates.
+*   `--template-dir <dir>`: Directory-only spelling for an overlay. **Since version:** unreleased.
 *   `--emit-go-generate=false`: Do not add a nested `//go:generate` directive to the generated executable. The default is `true` for compatibility; use this when the project owns one canonical, pinned generation command.
 *   `--regenerate-command <command>`: Record the project's pinned canonical regeneration command in generated `cmd/AGENTS.md`.
 *   `--config <path>`: Read an optional version-one project configuration (`.mdconf`, `.mdc`, or `.json`). Explicit command-line flags override configuration values, and configuration values override built-in defaults. Unknown keys and unsupported versions fail before generation.
+
+**Since version:** unreleased. Use `go tool gosubc template list` to see sorted
+logical paths and `go tool gosubc template extract --out-dir exported` to
+copy the built-in files. Put edited `.gotmpl` files in a sparse directory
+with the same relative paths. Generate using `go tool gosubc generate
+--template-dir my-templates`. Configuration overlays are applied first,
+then CLI layers in the order supplied. Later layers win. Use
+`--inspect-templates` for a read-only origin report and `--strict-templates`
+to reject shadowing between explicit layers. Import diagnostics go to stderr.
+See the [complete template overlay example](https://arran4.github.io/go-subcommand/docs/advanced/template-overlays/).
 
 #### Generation configuration
 

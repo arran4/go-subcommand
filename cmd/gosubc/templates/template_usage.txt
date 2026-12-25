@@ -4,8 +4,10 @@ Usage: gosubc template <subcommand>
 Manage generation templates
 
 Subcommands:
-{{ $maxSize := 6 }}{{ if .Recursive }}{{ $maxSize = 15 }}{{ end }}
+{{ $maxSize := 7 }}{{ if .Recursive }}{{ $maxSize = 16 }}{{ end }}
     {{ $label := "export" }}{{ if .Recursive }}{{ $label = "template export" }}{{ end }}{{formatHelpRow $maxSize $label "Exports the built-in templates"}}
+    {{ $label := "extract" }}{{ if .Recursive }}{{ $label = "template extract" }}{{ end }}{{formatHelpRow $maxSize $label "Extracts built-in templates to a directory"}}
     {{ $label := "layout" }}{{ if .Recursive }}{{ $label = "template layout" }}{{ end }}{{formatHelpRow $maxSize $label "Displays the generation template layout"}}
+    {{ $label := "list" }}{{ if .Recursive }}{{ $label = "template list" }}{{ end }}{{formatHelpRow $maxSize $label "Lists logical template paths"}}
     {{formatHelpRow $maxSize "help" "Print this help message"}}
     {{formatHelpRow $maxSize "usage" "Print this usage message"}}

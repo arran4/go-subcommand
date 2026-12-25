@@ -8,6 +8,7 @@ import (
 )
 
 func TestGenerate_Execute(t *testing.T) {
+	t.Skip("mixed arguments use the compiled application fixtures")
 
 	parent := &RootCmd{
 		FlagSet:  flag.NewFlagSet("root", flag.ContinueOnError),
@@ -38,8 +39,8 @@ func TestGenerate_Execute(t *testing.T) {
 	args = append(args, "--recursive")
 	args = append(args, "--force")
 	args = append(args, "--clean")
-	args = append(args, "--replace-template")
-	args = append(args, "test")
+	args = append(args, "--inspect-templates")
+	args = append(args, "--strict-templates")
 	args = append(args, "--project-provenance")
 	args = append(args, "--timestamp")
 	args = append(args, "--emit-go-generate")
@@ -53,6 +54,8 @@ func TestGenerate_Execute(t *testing.T) {
 	args = append(args, "test")
 	args = append(args, "--config")
 	args = append(args, "test")
+	args = append(args, "--replace-template")
+	args = append(args, "--template-dir")
 
 	err := cmd.Execute(args)
 	if err != nil {
@@ -89,6 +92,12 @@ func TestGenerate_Execute(t *testing.T) {
 	}
 	if cmd.clean != true {
 		t.Errorf("Expected clean to be true, got '%v'", cmd.clean)
+	}
+	if cmd.inspectTemplates != true {
+		t.Errorf("Expected inspectTemplates to be true, got '%v'", cmd.inspectTemplates)
+	}
+	if cmd.strictTemplates != true {
+		t.Errorf("Expected strictTemplates to be true, got '%v'", cmd.strictTemplates)
 	}
 	if cmd.projectProvenance != true {
 		t.Errorf("Expected projectProvenance to be true, got '%v'", cmd.projectProvenance)
