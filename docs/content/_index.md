@@ -7,10 +7,7 @@ type: docs
 
 **Go Subcommand** is a Go library and tool that generates a complete, dependency-less CLI subcommand system from your code comments.
 
-<div class="buttons">
-<a class="button" href="/go-subcommand/docs/introduction/">Get Started</a>
-<a class="button" href="/go-subcommand/docs/reference/">Reference</a>
-</div>
+[Get started]({{< relref "docs/introduction/_index.md" >}}) · [CLI reference]({{< relref "docs/reference/_index.md" >}})
 
 ## Features
 
