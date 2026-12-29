@@ -541,6 +541,9 @@ func resolveCLIParsers(commands []*model.Command, generatorDefault string) error
 			return fmt.Errorf("command %q: %w", cmd.MainCmdName, err)
 		}
 		cmd.ResolvedCLIParser = resolved
+		if cmd.HasRootFlagValidator() && (resolved != "go-flag" || cmd.MixedTree()) {
+			return fmt.Errorf("command %q: Validate flags requires the ordinary go-flag parser without mixed bindings", cmd.MainCmdName)
+		}
 		if resolved == "plus-minus" {
 			if err := validatePlusMinusParameters(cmd.MainCmdName, cmd.Parameters); err != nil {
 				return err
@@ -760,6 +763,11 @@ func GenerateWithFS(inputFS fs.FS, writer FileWriter, dir string, manDir string,
 		}
 		if err := generateFile(collector, filepath.Join(dir, "cmd"), "errors.go", "errors.go.gotmpl", cmd, true); err != nil {
 			return err
+		}
+		if cmd.HasRootFlagValidator() {
+			if err := generateFile(collector, filepath.Join(dir, "cmd"), "flag_occurrence.go", "flag_occurrence.go.gotmpl", cmd, true); err != nil {
+				return err
+			}
 		}
 		if err := generateFile(collector, cmdOutDir, "flag_helpers.go", "flag_helpers.go.gotmpl", cmd, true); err != nil {
 			return err

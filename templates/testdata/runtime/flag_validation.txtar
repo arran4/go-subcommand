@@ -1,0 +1,75 @@
+Root-only pure parsed flag validation including built-in dispatch.
+-- input/go.mod --
+module example.com/check
+
+go 1.22
+-- input/policy/policy.go --
+// App is a command `app` -- Select a command.
+// Validate flags: Validate
+// Version formatter: Version
+// Error formatter: FormatError
+package policy
+
+import (
+    "fmt"
+    "flag"
+    "strings"
+    "example.com/check/cmd"
+)
+
+func Version(v,c,d string) string { return fmt.Sprintf("app %s %s %s",v,c,d) }
+func FormatError(err error) string { return fmt.Sprintln(err) }
+
+func Validate(flags []cmd.FlagOccurrence) error {
+    var previous *cmd.FlagOccurrence
+    fail := func(message string) error { return &cmd.ErrExitCode{Code:1,Err:fmt.Errorf("%s",message)} }
+    for i, f := range flags {
+        switch strings.TrimLeft(f.Flag,"-") {
+        case "name":
+            if f.Value=="help-error" { return flag.ErrHelp }
+            if f.Value=="" || f.Form==cmd.FlagSeparate && (f.Value=="run" || f.Value=="version") { return fail("missing value for "+f.Flag) }
+        case "enabled","active":
+            if previous!=nil && previous.Value!=f.Value {return fail(fmt.Sprintf("conflict: %s=%s and %s=%s",previous.Flag,previous.Value,f.Flag,f.Value))}
+            previous=&flags[i]
+        case "trace":
+            // Exact ordered forms before this flag, including aliased spelling,
+            // legacy normalization, and a value with its own '='.
+            if len(flags)!=4 || flags[0]!=(cmd.FlagOccurrence{Flag:"-enabled",Value:"true",Form:cmd.FlagBare}) ||
+                 flags[1]!=(cmd.FlagOccurrence{Flag:"--active",Value:"true",Form:cmd.FlagSeparate}) ||
+                 flags[2]!=(cmd.FlagOccurrence{Flag:"--name",Value:"a=b",Form:cmd.FlagAttached}) ||
+                 f.Form!=cmd.FlagBare || f.Value!="true" {return fail("wrong occurrence metadata")}
+        }
+    }
+    return nil
+}
+-- input/actions/actions.go --
+package actions
+
+import "fmt"
+
+// Root is a subcommand `app` -- Select a command.
+// Flags:
+//
+//	enabled: --enabled --active (legacy bool values)
+//	name: --name
+//	trace: --trace
+func Root(enabled []bool,name []string,trace bool) error { return fmt.Errorf("no action") }
+
+// Run is a subcommand `app run` -- Run work.
+// Flags:
+//
+//	enabled: (from parent)
+//	name: (from parent)
+//	leaf: --enabled
+func Run(enabled []bool,name []string,leaf bool) { fmt.Printf("root=%v name=%v leaf=%t",enabled,name,leaf) }
+-- input/gosubc.mdc --
+format-version: 1
+
+# Commands
+
+```command: app
+Description: Select a command.
+Validate flags: "example.com/check/policy".Validate
+Version formatter: "example.com/check/policy".Version
+Error formatter: "example.com/check/policy".FormatError
+```

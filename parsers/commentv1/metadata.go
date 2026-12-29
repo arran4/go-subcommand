@@ -91,7 +91,7 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 	seen := make(map[string]bool)
 	var short string
 	var noCommand model.NoCommandPolicy
-	var versionFormatter, errorFormatter, exitStatus *model.FuncRef
+	var versionFormatter, errorFormatter, exitStatus, flagValidator *model.FuncRef
 	var initializers []*model.InitializerConfig
 	var sharedProviders []*model.SharedProviderConfig
 	var requirements []*model.RequirementConfig
@@ -195,7 +195,7 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 			sharedProviders = append(sharedProviders, sp)
 			continue
 		}
-		if hasColon && (canonical == "version formatter" || canonical == "error formatter" || canonical == "exit status") {
+		if hasColon && (canonical == "version formatter" || canonical == "error formatter" || canonical == "exit status" || canonical == "validate flags") {
 			if len(parts) != 1 {
 				return nil, declarationError(source, index, "%s is only supported on an application root", key)
 			}
@@ -214,6 +214,9 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 			case "exit status":
 				params = []string{"error"}
 				result = "int"
+			case "validate flags":
+				params = []string{fmt.Sprintf("[]%q.FlagOccurrence", idx.modPath+"/cmd")}
+				result = "error"
 			}
 			ref, err := parseEntryPointFunction(source, index, value, fileImports, isGoFile, idx, params, result)
 			if err != nil {
@@ -226,6 +229,8 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 				errorFormatter = ref
 			case "exit status":
 				exitStatus = ref
+			case "validate flags":
+				flagValidator = ref
 			}
 			continue
 		}
@@ -281,7 +286,7 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 		CLIParser:        parseCliParserDirective(text),
 		DefaultRoute:     route,
 		NoCommand:        noCommand,
-		VersionFormatter: versionFormatter, ErrorFormatter: errorFormatter, ExitStatus: exitStatus,
+		VersionFormatter: versionFormatter, ErrorFormatter: errorFormatter, ExitStatus: exitStatus, FlagValidator: flagValidator,
 		Filename:        source.Filename,
 		Line:            source.Line,
 		Initializers:    initializers,

@@ -28,7 +28,11 @@ func parseEntryPointFunction(source parsers.CommandDeclaration, offset int, valu
 	}
 	input := idx.resolveIndexedFuncParams(fn, imp, pkg)
 	output, err := idx.classifyFuncResults(fn, imp, pkg)
-	valid := err == nil && !output.returnsError && output.canonicalTypeKey == result && len(input) == len(params)
+	validResult := !output.returnsError && output.canonicalTypeKey == result
+	if result == "error" {
+		validResult = output.kind == model.RequirementKindGuard && output.returnsError
+	}
+	valid := err == nil && validResult && len(input) == len(params)
 	if valid {
 		for i, p := range input {
 			if p.IsVariadic || p.CanonicalTypeKey != params[i] {

@@ -3,7 +3,7 @@ title: "Entry-point rendering and status"
 weight: 13
 ---
 
-**Since version:** unreleased.
+**Since version:** v0.0.39.
 
 The generated executable owns version dispatch and the process boundary. To adapt
 its output without replacing a generated template, declare any combination of
@@ -103,3 +103,75 @@ The Go source functions remain unchanged. The built-in version command remains
 reserved; do not declare a separate action named `app version`. Keep formatting
 and classification in these small pure functions rather than replacing the
 generated main.
+
+
+## Pure root flag validation
+
+**Since version:** unreleased.
+
+An application can opt into a pure root-input validator before built-in help,
+usage, version or an action is dispatched. Create a module `example.com/app`
+and put this in `commands/commands.go`:
+
+```go
+// App is a command `app` -- Manage jobs.
+// Validate flags: Validate
+package commands
+
+import (
+    "fmt"
+    "strings"
+    "example.com/app/cmd"
+)
+
+func Validate(flags []cmd.FlagOccurrence) error {
+    for _, f := range flags {
+        if strings.TrimLeft(f.Flag, "-") == "name" &&
+            (f.Value == "" || (f.Form == cmd.FlagSeparate && f.Value == "version")) {
+            return &cmd.ErrExitCode{Code: 2, Err: fmt.Errorf("name needs a value")}
+        }
+    }
+    return nil
+}
+
+// Root is a subcommand `app`.
+//
+// Flags:
+//
+//	name: --name
+func Root(name string) { fmt.Println(name) }
+```
+
+Generate the ordinary Go-flag executable:
+
+```sh
+gosubc generate --cli-parser=go-flag --emit-go-generate=false
+go build -o app ./cmd/app
+./app --name=version version
+./app --name version version
+```
+
+The first prints ordinary linked version information and exits 0. The second
+reports `Error: name needs a value` and exits 2. The ordinary root action is
+not called by either built-in.
+
+The fixed validator signature is `func([]cmd.FlagOccurrence) error`. The
+generator checks it before writing files. Each occurrence holds the supplied
+`Flag` spelling, including dashes but not an attached value; its effective
+parser-text `Value` (legacy boolean values are normalized when configured);
+and `Form` (`cmd.FlagBare`, `cmd.FlagAttached`, or `cmd.FlagSeparate`).
+Occurrences are in argument order, including duplicates and aliases. Omitted
+flags and defaults are not occurrences; an explicit empty string is present.
+Validation runs once after successful root flag parsing, before dispatch;
+a parser failure already ends the invocation. This is root-scoped, not a
+second scan of child flags or positional arguments. For explicit help flags,
+validation covers only the successfully parsed prefix before the help flag.
+
+Supply the same metadata in native command configuration with
+`Validate flags: "example.com/app/commands".Validate`. This opt-in currently
+supports ordinary Go-flag trees (with or without separated dispatch), not
+mixed bindings or other root backends; unsupported configurations fail
+generation. The function is for input checks only: do not acquire resources,
+change external state, or log argument values, which may contain secrets.
+Returned errors follow the existing error/status policy; no mutable callback
+or go-subcommand runtime dependency is installed.

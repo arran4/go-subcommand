@@ -18,11 +18,21 @@ func newUsageError(path string, kind cmd.UsageErrorKind, flag string, cause erro
 
 // parseGoFlags retains flag.FlagSet's grammar and value implementations while
 // classifying failures at their source, before human-readable messages exist.
-func parseGoFlags(fs *flag.FlagSet, args []string, path string{{if .LegacyBooleanTree}}, legacy map[string]bool, children map[string]func() Cmd{{end}}) ([]string, bool, error) {
+func parseGoFlags(fs *flag.FlagSet, args []string, path string{{if .LegacyBooleanTree}}, legacy map[string]bool, children map[string]func() Cmd{{end}}{{if .HasRootFlagValidator}}, validate func([]cmd.FlagOccurrence) error{{end}}) ([]string, bool, error) {
+	{{- if .HasRootFlagValidator }}
+	var occurrences []cmd.FlagOccurrence
+	finish := func() error {
+		if validate == nil { return nil }
+		err := validate(occurrences)
+		// Only the parser's own help request may bypass validation and dispatch.
+		if err == flag.ErrHelp { return newUsageError(path, cmd.UsageInvalidValue, "", err, "%v", err) }
+		return err
+	}
+	{{- end }}
 	for len(args) > 0 {
 		arg := args[0]
-		if len(arg) < 2 || arg[0] != '-' { return args, false, nil }
-		if arg == "--" { return args[1:], true, nil }
+		if len(arg) < 2 || arg[0] != '-' { return args, false, {{if .HasRootFlagValidator}}finish(){{else}}nil{{end}} }
+		if arg == "--" { return args[1:], true, {{if .HasRootFlagValidator}}finish(){{else}}nil{{end}} }
 		name := arg[1:]
 		if name[0] == '-' { name = name[1:] }
 		if name == "" || name[0] == '-' || name[0] == '=' {
@@ -30,12 +40,23 @@ func parseGoFlags(fs *flag.FlagSet, args []string, path string{{if .LegacyBoolea
 		}
 		args = args[1:]
 		value, hasValue := "", false
+		{{- if .HasRootFlagValidator }}
+		form := cmd.FlagBare
+		spelling := arg
+		{{- end }}
 		if index := strings.IndexByte(name, '='); index >= 0 {
 			name, value, hasValue = name[:index], name[index+1:], true
+			{{- if .HasRootFlagValidator }}
+			form = cmd.FlagAttached
+			spelling = arg[:len(arg)-len(value)-1]
+			{{- end }}
 		}
 		f := fs.Lookup(name)
 		if f == nil {
 			if name == "help" || name == "h" {
+				{{- if .HasRootFlagValidator }}
+				if err := finish(); err != nil { return nil, false, err }
+				{{- end }}
 				fs.Usage()
 				return nil, false, flag.ErrHelp
 			}
@@ -50,6 +71,9 @@ func parseGoFlags(fs *flag.FlagSet, args []string, path string{{if .LegacyBoolea
 			} else if len(args) > 0 && children[args[0]] == nil {
 				if normalized, ok := legacyBooleanLiteral(args[0]); ok {
 					value, hasValue, args = normalized, true, args[1:]
+					{{- if .HasRootFlagValidator }}
+					form = cmd.FlagSeparate
+					{{- end }}
 				}
 			}
 		}
@@ -61,6 +85,9 @@ func parseGoFlags(fs *flag.FlagSet, args []string, path string{{if .LegacyBoolea
 				return nil, false, newUsageError(path, cmd.UsageMissingFlagValue, name, nil, "flag needs an argument: -%s", name)
 			}
 			value, args = args[0], args[1:]
+			{{- if .HasRootFlagValidator }}
+			form = cmd.FlagSeparate
+			{{- end }}
 		}
 		if err := fs.Set(name, value); err != nil {
 			if custom, ok := f.Value.(*goFlagCustomValue); ok && custom.rawError { return nil, false, err }
@@ -70,8 +97,11 @@ func parseGoFlags(fs *flag.FlagSet, args []string, path string{{if .LegacyBoolea
 			}
 			return nil, false, newUsageError(path, cmd.UsageInvalidValue, name, err, "invalid value %q for flag -%s: %v", value, name, err)
 		}
+		{{- if .HasRootFlagValidator }}
+		if validate != nil { occurrences = append(occurrences, cmd.FlagOccurrence{Flag: spelling, Value: value, Form: form}) }
+		{{- end }}
 	}
-	return nil, false, nil
+	return nil, false, {{if .HasRootFlagValidator}}finish(){{else}}nil{{end}}
 }
 
 {{- if .LegacyBooleanTree }}

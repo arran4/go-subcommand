@@ -219,7 +219,7 @@
 	{{- end }}
 	{{- end }}
 
-	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath(){{if .LegacyBooleanTree}}, legacy, c.{{if .IsAppRoot}}Commands{{else}}SubCommands{{end}}{{end}})
+	remainingArgs, dashDashSeen, err = parseGoFlags(fs, args, c.commandPath(){{if .LegacyBooleanTree}}, legacy, c.{{if .IsAppRoot}}Commands{{else}}SubCommands{{end}}{{end}}{{if .HasRootFlagValidator}}, {{if .IsAppRoot}}{{.Metadata.FlagValidator.QualifiedName}}{{else}}nil{{end}}{{end}})
 	if err != nil {
 		if err == flag.ErrHelp {
 			return nil

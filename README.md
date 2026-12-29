@@ -1278,6 +1278,26 @@ the generated executable. See the [entry-point guide](https://arran4.github.io/g
 for a full example, type-based usage classification, native configuration and
 exact invocation output. Custom rendering does not change parser grammar.
 
+### Pure root flag validation (Go-flag)
+
+**Since version:** unreleased.
+
+When a root must reject contradictory or explicitly empty named flags even
+before built-in version/help dispatch, opt in with `Validate flags: Validate`
+in functionless root metadata. The exported function's signature is
+`func([]cmd.FlagOccurrence) error` (import the generated application's own
+`cmd` package). It receives successfully parsed root flag occurrences in
+argument order, including supplied spelling, effective string value, and
+whether the argument was bare, attached (`--name=value`) or separate
+(`--name value`). An omitted flag is absent, not an empty occurrence.
+Errors use the existing entry-point error/status machinery. Valid built-ins
+still skip business actions, providers and file acquisition.
+
+This is opt-in for ordinary Go-flag generation; mixed bindings and other
+root parser backends reject this directive. Use the validator for pure
+input checks, not resource initialization or logging argument values.
+See the [complete example](docs/content/docs/advanced/entry-point-policy.md#pure-root-flag-validation).
+
 ### Require a selected command
 
 **Since version:** v0.0.32.

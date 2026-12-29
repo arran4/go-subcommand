@@ -15,7 +15,8 @@ Versions refer to gosubc, not the target application's Go compiler. The introduc
 | Local provider DI and ordering | v0.0.32 | [Guide](../../advanced/scoped-lifecycle/) |
 | Typed usage errors and generated process boundary | v0.0.32 | [Guide](../../advanced/generated-errors/) |
 | Functionless command metadata | v0.0.32 | [Guide](../../advanced/command-metadata/) |
-| Typed entry-point version/error formatting and status selection | Unreleased | [Guide](../../advanced/entry-point-policy/) |
+| Typed entry-point version/error formatting and status selection | v0.0.39 | [Guide](../../advanced/entry-point-policy/) |
+| Pure root flag validation (Go-flag) | Unreleased | [Guide](../../advanced/entry-point-policy/#pure-root-flag-validation) |
 | No-command policy | v0.0.32 | [Guide](../../advanced/no-command-policy/) |
 | Plus-minus backend | v0.0.32 | [Guide](../../advanced/plus-minus-parser/) |
 | Leaf and late help fixes | v0.0.33 | [Guide](../defining-commands/) |

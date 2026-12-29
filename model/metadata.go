@@ -22,6 +22,7 @@ type CommandMetadata struct {
 	VersionFormatter *FuncRef `json:",omitempty"`
 	ErrorFormatter   *FuncRef `json:",omitempty"`
 	ExitStatus       *FuncRef `json:",omitempty"`
+	FlagValidator    *FuncRef `json:",omitempty"`
 	CLIParser        string
 	Filename         string
 	Line             int
@@ -44,12 +45,12 @@ func metadataError(metadata *CommandMetadata, err error) error {
 }
 
 // EntryPointFunctions returns the statically selected root-only rendering
-// and status functions. They are not action or provider registrations.
+// status and validation functions. They are not action or provider registrations.
 func (c *Command) EntryPointFunctions() []*FuncRef {
 	if c.Metadata == nil {
 		return nil
 	}
-	return []*FuncRef{c.Metadata.VersionFormatter, c.Metadata.ErrorFormatter, c.Metadata.ExitStatus}
+	return []*FuncRef{c.Metadata.VersionFormatter, c.Metadata.ErrorFormatter, c.Metadata.ExitStatus, c.Metadata.FlagValidator}
 }
 
 func (r *FuncRef) QualifiedName() string {
@@ -57,4 +58,14 @@ func (r *FuncRef) QualifiedName() string {
 		return r.CommandPackageName + "." + r.FunctionName
 	}
 	return r.FunctionName
+}
+
+// HasRootFlagValidator indicates that the root Go-flag parser captures
+// named flag occurrences for the configured pure validation function.
+func (c *Command) HasRootFlagValidator() bool {
+	return c != nil && c.Metadata != nil && c.Metadata.FlagValidator != nil
+}
+
+func (sc *SubCommand) HasRootFlagValidator() bool {
+	return sc.Command.HasRootFlagValidator()
 }
