@@ -529,6 +529,14 @@ func ParseGoFile(fset *token.FileSet, filename, importPath string, file io.Reade
 					position := fset.Position(s.Doc.Pos())
 					return fmt.Errorf("%s:%d: No command policy belongs in functionless root metadata and conflicts with an executable action", filename, position.Line+index)
 				}
+				switch strings.ToLower(strings.TrimSpace(key)) {
+				case "version formatter", "error formatter", "exit status":
+					if colon {
+						position := fset.Position(s.Doc.Pos())
+						return fmt.Errorf("%s:%d: %s belongs in functionless root metadata", filename, position.Line+index, strings.TrimSpace(key))
+					}
+				}
+
 			}
 
 			if cmdName == "" && len(subCommandSequence) == 0 {

@@ -24,6 +24,8 @@ func Generate() { fmt.Println("generate") }
 `app help`, `app usage`, `app --help`, recursive help and version keep normal
 dispatch behaviour and do not acquire business providers.
 
+Optional [entry-point rendering and status](../entry-point-policy/) directives select typed pure Go formatting and error classification functions without replacing generated main.
+
 An optional [No command: error](../no-command-policy/) directive changes bare
 invocation to a typed usage error/status 1. It belongs only on a functionless
 application root and conflicts with root actions and default routes.

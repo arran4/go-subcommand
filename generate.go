@@ -1488,6 +1488,9 @@ func commandImports(cmd *model.Command, excludedPath string) fileImports {
 		excludedPath = ""
 	}
 	imports := parameterImportsExcept(cmd.Parameters, excludedPath)
+	for _, ref := range cmd.EntryPointFunctions() {
+		addFuncRefImport(&imports, ref, "")
+	}
 	if cmd.Separated() {
 		addTypeImportRefs(&imports, "", "", cmd.ActionTypeImports, "")
 	}
@@ -1774,6 +1777,7 @@ func prepareGeneratedIdentifiers(data interface{}, templateName string) func() {
 	var steps []*model.ExecutionStep
 	var imports fileImports
 	var commandRef *model.FuncRef
+	var entrypointRefs []*model.FuncRef
 	switch value := data.(type) {
 	case *model.Command:
 		params = value.Parameters
@@ -1782,6 +1786,7 @@ func prepareGeneratedIdentifiers(data interface{}, templateName string) func() {
 			steps = value.EffectiveExecutionSteps()
 		}
 		imports = commandImports(value, value.ImportPath)
+		entrypointRefs = value.EntryPointFunctions()
 		commandRef = &model.FuncRef{ImportPath: value.ImportPath, CommandPackageName: value.CommandPackageName}
 	case *model.SubCommand:
 		params = value.Parameters
@@ -1814,6 +1819,9 @@ func prepareGeneratedIdentifiers(data interface{}, templateName string) func() {
 		previous := ref.CommandPackageName
 		ref.CommandPackageName = identifier
 		restores = append(restores, func() { ref.CommandPackageName = previous })
+	}
+	for _, ref := range entrypointRefs {
+		rewriteRef(ref)
 	}
 	rewriteSP := func(sp *model.SharedProviderConfig) {
 		if sp == nil {
