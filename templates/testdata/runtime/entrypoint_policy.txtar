@@ -1,0 +1,95 @@
+Typed, statically selected entry-point functions. Generated CLI does not require the generator at runtime; exact linker values and explicit error status precedence are checked.
+-- input/go.mod --
+module example.com/entrypoint
+
+go 1.22
+-- input/policy/policy.go --
+// App is a command `app` -- Entry-point example.
+// No command: error
+// Version formatter: VersionText
+// Exit status: Status
+// Error formatter: ErrorText
+// Requires: Guard (always)
+package policy
+
+import (
+    "errors"
+    "fmt"
+    "example.com/entrypoint/cmd"
+)
+
+func VersionText(version, commit, date string) string {
+    return fmt.Sprintf("Builder %s; %s; %s", version, commit, date)
+}
+
+var ErrOutOfRange = errors.New("out of range")
+
+func Status(err error) int {
+    var usage *cmd.UsageError
+    if errors.As(err, &usage) {
+        if usage.Kind == cmd.UsageNoCommand { return 255 }
+        if usage.CommandPath == "app" { return 1 }
+        return 2
+    }
+    if errors.Is(err, ErrOutOfRange) {return 300}
+    return 3
+}
+
+func ErrorText(err error) string {
+    var usage *cmd.UsageError
+    if errors.As(err, &usage) { return fmt.Sprintf("usage:%s:%s\n", usage.Kind, usage.CommandPath) }
+    return fmt.Sprintf("failure:%s\n",err)
+}
+func Guard() error {fmt.Println("guard");return nil}
+-- input/actions/actions.go --
+package actions
+
+import (
+    "errors"
+    "fmt"
+    "example.com/entrypoint/cmd"
+    "example.com/entrypoint/policy"
+)
+
+// Run is a subcommand `app run`.
+//
+// Flags:
+//
+//	count: --count Count
+func Run(count int) { fmt.Printf("count=%d\n", count) }
+
+// Fail is a subcommand `app fail`.
+func Fail() error { return errors.New("broken") }
+
+// Explicit is a subcommand `app explicit`.
+func Explicit() error {return fmt.Errorf("wrapped: %w",&cmd.ErrExitCode{Code:7,Err:errors.New("explicit")})}
+
+// Silent is a subcommand `app silent`.
+func Silent() error {return &cmd.ErrExitCode{Code:0}}
+
+// Invalid is a subcommand `app invalid`.
+func Invalid() error {return policy.ErrOutOfRange}
+-- input/gosubc.mdc --
+format-version: 1
+
+# Commands
+
+```command: app
+Description: Entry-point example.
+No command: error
+Version formatter: "example.com/entrypoint/policy".VersionText
+Exit status: "example.com/entrypoint/policy".Status
+Error formatter: "example.com/entrypoint/policy".ErrorText
+Requires: "example.com/entrypoint/policy".Guard (always)
+```
+-- expected/invocations.json --
+[
+  {"args":["version"],"stdout":"Builder vproof; proofcommit; proofdate","stderr":"","status":0},
+  {"args":["run","--count=7"],"stdout":"guard\ncount=7\n","stderr":"","status":0},
+  {"args":["run","--count=bad"],"stdout":"","stderr":"usage:invalid-value:app run\n","status":2},
+  {"args":[],"stdout":"","stderr":"usage:no-command:app\n","status":255},
+  {"args":["fail"],"stdout":"guard\n","stderr":"failure:fail failed: broken\n","status":3},
+  {"args":["explicit"],"stdout":"guard\n","stderr":"failure:explicit\n","status":7},
+  {"args":["silent"],"stdout":"guard\n","stderr":"","status":0},
+  {"args":["invalid"],"stdout":"guard\n","stderr":"failure:invalid failed: out of range\n","status":1}
+]

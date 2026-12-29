@@ -451,7 +451,7 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	c.Commands["version"] = func() Cmd {
 		return &InternalCommand{
 			Exec: func(args []string) error {
-				fmt.Fprintf(c.outputStdout(), "Version: %s\nCommit: %s\nDate: %s\n", c.Version, c.Commit, c.Date)
+				{{if and .Metadata .Metadata.VersionFormatter}}fmt.Fprint(c.outputStdout(), {{.Metadata.VersionFormatter.QualifiedName}}(c.Version, c.Commit, c.Date)){{else}}fmt.Fprintf(c.outputStdout(), "Version: %s\nCommit: %s\nDate: %s\n", c.Version, c.Commit, c.Date){{end}}
 				return nil
 			},
 			UsageFunc: func() {
@@ -461,7 +461,15 @@ func NewRootWithOptions(name, version, commit, date string, opts RootOptions) (*
 	}
 	return c, nil
 }
-
+{{if and .Metadata .Metadata.ExitStatus}}
+func GeneratedEntryPointExitStatus(err error) int {
+ return {{.Metadata.ExitStatus.QualifiedName}}(err)
+}
+{{end}}{{if and .Metadata .Metadata.ErrorFormatter}}
+func GeneratedEntryPointErrorText(err error) string {
+ return {{.Metadata.ErrorFormatter.QualifiedName}}(err)
+}
+{{end}}
 func (c *RootCmd) Execute(args []string) (err error) {
 	{{- if .HasLifecycle }}
 	defer func() {

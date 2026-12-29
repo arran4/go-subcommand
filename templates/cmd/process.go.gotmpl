@@ -52,8 +52,10 @@ func generatedExitCode(err error) int {
 	if err == nil { return 0 }
 	var exit *cmd.ErrExitCode
 	if errors.As(err, &exit) { return exit.Code }
-	if errors.Is(err, cmd.ErrUsage) { return 1 }
-	return 1
+	{{if and .Metadata .Metadata.ExitStatus}}status := {{if .Separated}}dispatch.{{end}}GeneratedEntryPointExitStatus(err)
+ if status >= 1 && status <= 255 { return status }
+ {{else}}if errors.Is(err, cmd.ErrUsage) { return 1 }{{end}}
+ return 1
 }
 
 func generatedRenderError(stderr io.Writer, err error) {
@@ -66,5 +68,5 @@ func generatedRenderError(stderr io.Writer, err error) {
 		if exit.Err == nil { return }
 		err = exit.Err
 	}
-	fmt.Fprintf(stderr, "Error: %v\n", err)
+	{{if and .Metadata .Metadata.ErrorFormatter}}fmt.Fprint(stderr, {{if .Separated}}dispatch.{{end}}GeneratedEntryPointErrorText(err)){{else}}fmt.Fprintf(stderr, "Error: %v\n", err){{end}}
 }

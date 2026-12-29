@@ -64,3 +64,5 @@ To ensure your project builds even if a contributor doesn't have `gosubc` instal
 ```
 
 This attempts to use the installed binary first, falling back to `go run` (which compiles it from source) if missing.
+
+See [Entry-point rendering and status](entry-point-policy/) for typed root-only version and error customization.

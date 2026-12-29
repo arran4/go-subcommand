@@ -1242,11 +1242,41 @@ or install a global policy callback. The standalone source, generated error
 contract and exact invocation outputs are in
 `templates/testdata/issue523.go.txtar`.
 
-This supplies gogenmux's typed parser classification and wrapped explicit statuses.
-The declarative no-command policy below also covers bare invocation. Removing its
-custom main template still requires version/build metadata (including `builtBy` and propagation), version-output
-customization, and its validation/internal default classification and rendering
-contract. Those facilities remain separate work under #479/#503.
+This supplies typed parser classification and wrapped explicit statuses. The
+declarative no-command policy below also covers bare invocation.
+
+### Customize entry-point rendering and error status
+
+**Since version:** unreleased.
+
+Use optional, statically resolved Go functions in functionless application-root
+metadata. Each directive is independent; omission preserves the stock generated
+process and built-in version command.
+
+```go
+// App is a command `app` -- Manage jobs.
+// Version formatter: FormatVersion
+// Error formatter: FormatError
+// Exit status: ExitStatus
+package commands
+
+import "fmt"
+
+func FormatVersion(version, commit, date string) string {
+    return fmt.Sprintf("App %s, commit %s, built at %s", version, commit, date)
+}
+func FormatError(err error) string { return fmt.Sprintln(err) }
+func ExitStatus(err error) int { return 3 }
+```
+
+These functions return the complete output or exit status; they are not CLI
+actions, runtime hooks, or providers. Explicit `cmd.ErrExitCode` overrides the
+selector, including status 0 and suppression of diagnostics for nil causes.
+Custom status values must be within 1–255; otherwise the default 1 is used.
+Version receives the real linker-set `version`, `commit`, and `date` from
+the generated executable. See the [entry-point guide](https://arran4.github.io/go-subcommand/docs/advanced/entry-point-policy/)
+for a full example, type-based usage classification, native configuration and
+exact invocation output. Custom rendering does not change parser grammar.
 
 ### Require a selected command
 

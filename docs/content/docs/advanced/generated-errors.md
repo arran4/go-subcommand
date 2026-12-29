@@ -47,4 +47,4 @@ classification and duplicate error output. I/O acquisition failures remain
 ordinary errors rather than becoming usage failures merely because they occurred
 during argument binding.
 
-For an executable action returning an error, see [Error returns](../../usage/examples/#error-returns). The [no-command policy](../no-command-policy/) supplies typed bare-invocation errors. Arbitrary application error types are not automatically mapped to a custom exit status; use an explicit `ErrExitCode` when required.
+For an executable action returning an error, see [Error returns](../../usage/examples/#error-returns). The [no-command policy](../no-command-policy/) supplies typed bare-invocation errors. Arbitrary application error types retain default status 1 unless an explicit `ErrExitCode` or optional root [entry-point status selector](../entry-point-policy/) is configured. Explicit exit codes always take precedence.

@@ -91,6 +91,7 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 	seen := make(map[string]bool)
 	var short string
 	var noCommand model.NoCommandPolicy
+	var versionFormatter, errorFormatter, exitStatus *model.FuncRef
 	var initializers []*model.InitializerConfig
 	var sharedProviders []*model.SharedProviderConfig
 	var requirements []*model.RequirementConfig
@@ -194,6 +195,40 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 			sharedProviders = append(sharedProviders, sp)
 			continue
 		}
+		if hasColon && (canonical == "version formatter" || canonical == "error formatter" || canonical == "exit status") {
+			if len(parts) != 1 {
+				return nil, declarationError(source, index, "%s is only supported on an application root", key)
+			}
+			if seen[canonical] {
+				return nil, declarationError(source, index, "duplicate metadata directive %q", key)
+			}
+			seen[canonical] = true
+			value = strings.TrimSpace(value)
+			var params []string
+			result := "string"
+			switch canonical {
+			case "version formatter":
+				params = []string{"string", "string", "string"}
+			case "error formatter":
+				params = []string{"error"}
+			case "exit status":
+				params = []string{"error"}
+				result = "int"
+			}
+			ref, err := parseEntryPointFunction(source, index, value, fileImports, isGoFile, idx, params, result)
+			if err != nil {
+				return nil, err
+			}
+			switch canonical {
+			case "version formatter":
+				versionFormatter = ref
+			case "error formatter":
+				errorFormatter = ref
+			case "exit status":
+				exitStatus = ref
+			}
+			continue
+		}
 		if hasColon && (canonical == "description" || canonical == "aliases" || canonical == "cli-parser" || canonical == "default route" || canonical == "no command") {
 			if seen[canonical] {
 				return nil, declarationError(source, index, "duplicate metadata directive %q", key)
@@ -239,13 +274,14 @@ func parseMetadata(source parsers.CommandDeclaration, fileImports []*ast.ImportS
 	}
 	route, _ := parseDefaultDirective(text)
 	return &model.CommandMetadata{
-		Path:            strings.Join(parts, " "),
-		Description:     description,
-		ExtendedHelp:    help,
-		Aliases:         aliases,
-		CLIParser:       parseCliParserDirective(text),
-		DefaultRoute:    route,
-		NoCommand:       noCommand,
+		Path:             strings.Join(parts, " "),
+		Description:      description,
+		ExtendedHelp:     help,
+		Aliases:          aliases,
+		CLIParser:        parseCliParserDirective(text),
+		DefaultRoute:     route,
+		NoCommand:        noCommand,
+		VersionFormatter: versionFormatter, ErrorFormatter: errorFormatter, ExitStatus: exitStatus,
 		Filename:        source.Filename,
 		Line:            source.Line,
 		Initializers:    initializers,
