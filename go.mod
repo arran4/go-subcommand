@@ -2,10 +2,10 @@ module github.com/arran4/go-subcommand
 
 go 1.26.0
 
-require golang.org/x/mod v0.43.0
+require golang.org/x/mod v0.44.0
 
-require golang.org/x/tools v0.53.0
+require golang.org/x/tools v0.54.0
 
-require golang.org/x/text v0.44.0
+require golang.org/x/text v0.45.0
 
 require github.com/arran4/strings2 v0.0.19
